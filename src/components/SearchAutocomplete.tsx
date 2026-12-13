@@ -136,6 +136,10 @@ export function SearchAutocomplete({ apps, query, onQueryChange, inputRef }: Pro
             if (blurTimer.current) window.clearTimeout(blurTimer.current)
             if (query.trim()) setOpen(true)
           }}
+          onClick={() => {
+            if (blurTimer.current) window.clearTimeout(blurTimer.current)
+            if (query.trim()) setOpen(true)
+          }}
           onBlur={() => {
             blurTimer.current = window.setTimeout(close, 160)
           }}

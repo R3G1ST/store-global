@@ -32,6 +32,15 @@ export interface GhRepoDetail {
 
 const API = (import.meta.env.VITE_SEARCH_API as string | undefined)?.replace(/\/+$/, '') || ''
 const TTL = 10 * 60_000
+const requestTimes: number[] = []
+
+function canRequest(): boolean {
+  const now = Date.now()
+  while (requestTimes.length > 0 && now - requestTimes[0] > 60_000) requestTimes.shift()
+  if (requestTimes.length >= 8) return false
+  requestTimes.push(now)
+  return true
+}
 
 function cacheGet<T>(key: string): T | null {
   try {
@@ -126,6 +135,7 @@ export async function searchRepos(query: string, signal?: AbortSignal): Promise<
 
   const cached = cacheGet<GhRepo[]>(`search:${needle.toLowerCase()}`)
   if (cached) return cached
+  if (!API && !canRequest()) throw new Error('rate-limit')
 
   const url = API
     ? `${API}/search?q=${encodeURIComponent(needle)}`

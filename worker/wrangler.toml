@@ -6,7 +6,7 @@ compatibility_date = "2026-12-01"
 SITE_ORIGIN = "https://r3g1st.github.io"
 GITHUB_REPO = "R3G1ST/store-global"
 # true — топ-2 результата каждого поиска автоматически уходят в очередь
-AUTO_INGEST = "false"
+AUTO_INGEST = "true"
 
 [[kv_namespaces]]
 binding = "CACHE"
