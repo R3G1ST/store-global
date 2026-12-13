@@ -4,7 +4,7 @@
   "owner": "R3G1ST",
   "repo": "R3G1ST/store-global",
   "siteUrl": "https://r3g1st.github.io/store-global",
-  "starsMin": 10,
+  "starsMin": 5,
   "maxApps": 30000,
   "topics": [
     "desktop-app",
@@ -14,6 +14,12 @@
     "android-app",
     "ios-app",
     "electron",
-    "tauri"
-  ]
+    "tauri",
+    "android-tv",
+    "swiftui",
+    "wpf",
+    "emulator",
+    "qt"
+  ],
+  "minLatinCyrillicRatio": 0.7
 }

@@ -39,6 +39,7 @@ const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
   .map((topic) => topic.trim())
   .filter(Boolean)
 const STARS_MIN = Number(process.env.STARS_MIN ?? CONFIG.starsMin ?? 0)
+const LANGUAGE_RATIO = Number(process.env.LANGUAGE_RATIO ?? CONFIG.minLatinCyrillicRatio ?? 0.7)
 
 const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
 const PLATFORM_LABEL = {
@@ -511,6 +512,20 @@ async function enrichRepos(repos, stats) {
   await appendChain
 }
 
+// ------------------------------------------------------------------ language
+
+function languageRatio(text) {
+  const letters = String(text ?? '').match(/\p{L}/gu) ?? []
+  if (letters.length === 0) return 1
+  const allowed = String(text).match(/[A-Za-z\u0400-\u04FF]/g) ?? []
+  return allowed.length / letters.length
+}
+
+function isSupportedLanguage(name, description) {
+  if (languageRatio(name) < 0.5) return false
+  return languageRatio(description || name) >= LANGUAGE_RATIO
+}
+
 // ------------------------------------------------------------- entry builder
 
 function cleanText(value) {
@@ -979,7 +994,7 @@ async function main() {
   const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
   console.log(`В кэше: ${list.length - toEnrich.length}, к обогащению: ${toEnrich.length}`)
 
-  const stats = { enriched: 0, failed: 0 }
+  const stats = { enriched: 0, failed: 0, languageFiltered: 0 }
   if (toEnrich.length > 0) {
     await enrichRepos(toEnrich, stats)
   }
@@ -995,6 +1010,10 @@ async function main() {
     if (!cached || !cached.node) continue
     const entry = buildEntry(cached.node, repo)
     if (!entry || seen.has(entry.slug)) continue
+    if (!isSupportedLanguage(entry.name, entry.description)) {
+      stats.languageFiltered++
+      continue
+    }
     entries.push(entry)
     seen.add(entry.slug)
   }
@@ -1022,6 +1041,7 @@ async function main() {
       `  приложений: ${total}`,
       `  дублей объединено: ${entries.length - uniqueEntries.length}`,
       `  иконок: ${iconStats.total - iconStats.failed}/${iconStats.total}`,
+      `  скрыто не на EN/RU: ${stats.languageFiltered}`,
       `  проверено запросами: ${toEnrich.length}`,
       `  пропущено из-за ошибок: ${stats.failed ?? 0}`,
     ].join('\n'),

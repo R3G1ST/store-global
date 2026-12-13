@@ -1,3 +1,7 @@
 {
-  "repos": []
+  "repos": [
+    "electron/electron",
+    "tauri-apps/tauri",
+    "qt/qtbase"
+  ]
 }
