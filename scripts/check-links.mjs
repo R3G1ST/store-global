@@ -6,6 +6,15 @@
  *   BASE_URL=https://r3g1st.github.io/store-global CHECK_LIMIT=100 node scripts/check-links.mjs
  */
 const BASE = (process.env.BASE_URL || 'https://r3g1st.github.io/store-global').replace(/\/+$/, '')
+function shardFor(slug) {
+  let hash = 2166136261
+  for (let i = 0; i < slug.length; i++) {
+    hash ^= slug.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 2)
+}
+
 const LIMIT = Number(process.env.CHECK_LIMIT || 100)
 
 async function getJson(path) {
@@ -31,7 +40,9 @@ async function main() {
     while (queue.length > 0) {
       const app = queue.shift()
       try {
-        const detail = await getJson(`/data/app/${app.slug}.json`)
+        const shard = await getJson(`/data/detail/${shardFor(app.slug)}.json`)
+        const detail = shard[app.slug]
+        if (!detail) throw new Error('нет записи в шарде')
         const assets = Object.values(detail.assets ?? {}).flat().slice(0, 2)
         for (const asset of assets) {
           checked++

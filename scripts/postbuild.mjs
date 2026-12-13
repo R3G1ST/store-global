@@ -3,7 +3,7 @@
  * Статические страницы приложений, OG-картинки, sitemap и PWA-иконки.
  * Запускается после vite build, работает с dist/.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 
@@ -161,22 +161,29 @@ function appImage(category) {
     : `${SITE_URL}/data/og/store.jpg`
 }
 
-const OG_STARS_MIN = Number(process.env.OG_STARS_MIN || 500)
+const OG_TOP = Number(process.env.OG_TOP || 300)
+
+async function loadDetails() {
+  const dir = path.resolve('public/data/detail')
+  const map = new Map()
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.json')) continue
+    const data = JSON.parse(await readFile(path.join(dir, file), 'utf8'))
+    for (const [slug, entry] of Object.entries(data)) map.set(slug, entry)
+  }
+  return map
+}
 
 async function main() {
   const index = JSON.parse(await readFile('public/data/index.json', 'utf8'))
   const template = await readFile(path.join(DIST, 'index.html'), 'utf8')
-  const topApps = index.apps.filter((app) => app.stars >= OG_STARS_MIN)
+  const details = await loadDetails()
+  const topApps = [...index.apps].sort((a, b) => b.stars - a.stars).slice(0, OG_TOP)
   const topSlugs = new Set(topApps.map((app) => app.slug))
   const urls = [`${SITE_URL}/`]
 
   for (const app of index.apps) {
-    let detail = null
-    try {
-      detail = JSON.parse(await readFile(path.join('public/data/app', `${app.slug}.json`), 'utf8'))
-    } catch {
-      detail = app
-    }
+    const detail = details.get(app.slug) ?? app
 
     const title = `${app.name} — v${app.version}`
     const description =

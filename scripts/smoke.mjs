@@ -1,5 +1,14 @@
 const BASE = (process.env.SMOKE_URL || 'https://r3g1st.github.io/store-global').replace(/\/+$/, '')
 
+function shardFor(slug) {
+  let hash = 2166136261
+  for (let i = 0; i < slug.length; i++) {
+    hash ^= slug.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 2)
+}
+
 const checks = []
 function check(name, fn) {
   checks.push({ name, fn })
@@ -36,10 +45,10 @@ check('страница приложения с OG', async () => {
 check('JSON приложения', async () => {
   const data = JSON.parse((await text('/data/index.json')).body)
   const app = data.apps[0]
-  const { status, body } = await text(`/data/app/${app.slug}.json`)
+  const { status, body } = await text(`/data/detail/${shardFor(app.slug)}.json`)
   if (status !== 200) throw new Error(`HTTP ${status}`)
-  const entry = JSON.parse(body)
-  if (!entry.assets || !entry.repoUrl) throw new Error('неполная запись')
+  const entry = JSON.parse(body)[app.slug]
+  if (!entry || !entry.assets || !entry.repoUrl) throw new Error('неполная запись')
 })
 
 check('OG-картинка', async () => {

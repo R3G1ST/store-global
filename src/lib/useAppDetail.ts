@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppEntry } from '../types'
 import { assetUrl } from './format'
+import { shardFor } from './shard'
 
 export interface AppDetailState {
   entry: AppEntry | null
@@ -25,14 +26,16 @@ export function useAppDetail(slug: string | undefined): AppDetailState {
     setLoading(true)
     setError(false)
 
-    fetch(assetUrl(`data/app/${slug}.json`))
+    fetch(assetUrl(`data/detail/${shardFor(slug)}.json`))
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json() as Promise<AppEntry>
+        return res.json() as Promise<Record<string, AppEntry>>
       })
       .then((json) => {
+        const found = json[slug]
+        if (!found) throw new Error('not found')
         if (!cancelled) {
-          setEntry(json)
+          setEntry(found)
           setLoading(false)
         }
       })

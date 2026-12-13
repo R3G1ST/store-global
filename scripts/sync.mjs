@@ -19,6 +19,7 @@ const ROOT = process.cwd()
 const CONFIG = JSON.parse(await readFile(path.join(ROOT, 'catalog.config.json'), 'utf8'))
 const OUT_DIR = path.join(ROOT, 'public/data')
 const APP_DIR = path.join(OUT_DIR, 'app')
+const DETAIL_DIR = path.join(OUT_DIR, 'detail')
 const ICON_DIR = path.join(OUT_DIR, 'icons')
 const BLOCKLIST_FILE = path.join(ROOT, 'blocklist.json')
 const STATE_DIR = path.join(ROOT, '.cache')
@@ -595,6 +596,15 @@ function versionFromTag(tag) {
   return value.replace(/^[vV]/, '')
 }
 
+function shardFor(slug) {
+  let hash = 2166136261
+  for (let i = 0; i < slug.length; i++) {
+    hash ^= slug.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 2)
+}
+
 function makeSlug(fullName) {
   return fullName
     .toLowerCase()
@@ -940,7 +950,9 @@ function dedupeEntries(entries) {
 }
 
 async function writeOutput(entries, generatedAt) {
-  await mkdir(APP_DIR, { recursive: true })
+  await rm(DETAIL_DIR, { recursive: true, force: true })
+  await rm(APP_DIR, { recursive: true, force: true })
+  await mkdir(DETAIL_DIR, { recursive: true })
 
   const sorted = [...entries].sort(
     (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
@@ -953,15 +965,15 @@ async function writeOutput(entries, generatedAt) {
     apps: capped.map(slim),
   }
 
-  const existing = new Set(await readdir(APP_DIR))
-  const keep = new Set(capped.map((entry) => `${entry.slug}.json`))
-
+  const shards = new Map()
   for (const entry of capped) {
-    await writeFile(path.join(APP_DIR, `${entry.slug}.json`), JSON.stringify(entry))
+    const shard = shardFor(entry.slug)
+    if (!shards.has(shard)) shards.set(shard, {})
+    shards.get(shard)[entry.slug] = entry
   }
 
-  for (const filename of existing) {
-    if (!keep.has(filename)) await rm(path.join(APP_DIR, filename), { force: true })
+  for (const [shard, data] of shards) {
+    await writeFile(path.join(DETAIL_DIR, `${shard}.json`), JSON.stringify(data))
   }
 
   await writeFile(path.join(OUT_DIR, 'index.json'), JSON.stringify(index))
