@@ -17,7 +17,6 @@ const CATEGORY_ORDER = [
   'utilities',
   'communication',
   'productivity',
-  'streaming',
   'apps',
 ]
 
