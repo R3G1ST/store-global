@@ -252,21 +252,29 @@ function discoveryKey() {
   return JSON.stringify({ topics: TOPICS, stars: STARS_MIN })
 }
 
-async function discover() {
-  const key = discoveryKey()
-  try {
-    const cached = JSON.parse(await readFile(DISCOVERY_FILE, 'utf8'))
-    const age = Date.now() - Date.parse(cached.at)
-    if (cached.key === key && age >= 0 && age < DISCOVERY_TTL) {
-      console.log(
-        `  кэш поиска: ${cached.repos.length} репозиториев, ${Math.round(age / 60_000)} мин назад`,
-      )
-      return { repos: cached.repos, stats: { discovered: cached.repos.length, truncated: [] } }
-    }
-  } catch {
-    /* кэша ещё нет */
+function cacheRepo(repo) {
+  return {
+    full_name: repo.full_name,
+    node_id: repo.node_id,
+    pushed_at: repo.pushed_at,
+    stargazers_count: repo.stargazers_count,
   }
+}
 
+async function saveDiscovery(repos, fullAt) {
+  await mkdir(STATE_DIR, { recursive: true })
+  await writeFile(
+    DISCOVERY_FILE,
+    JSON.stringify({
+      at: new Date().toISOString(),
+      fullAt,
+      key: discoveryKey(),
+      repos,
+    }),
+  )
+}
+
+async function fullDiscover() {
   const stats = { discovered: 0, truncated: [] }
   const found = new Map()
   const base = Math.max(0, Number(STARS_MIN) || 0)
@@ -282,20 +290,82 @@ async function discover() {
     )
   }
 
-  const repos = [...found.values()].map((repo) => ({
-    full_name: repo.full_name,
-    node_id: repo.node_id,
-    pushed_at: repo.pushed_at,
-    stargazers_count: repo.stargazers_count,
-  }))
+  return [...found.values()].map(cacheRepo)
+}
 
-  await mkdir(STATE_DIR, { recursive: true })
-  await writeFile(
-    DISCOVERY_FILE,
-    JSON.stringify({ at: new Date().toISOString(), key, repos }),
-  )
+async function incrementalDiscover(cached) {
+  const since = new Date(Date.parse(cached.at) - 86_400_000).toISOString().slice(0, 10)
+  const base = Math.max(0, Number(STARS_MIN) || 0)
+  const map = new Map(cached.repos.map((repo) => [repo.full_name, repo]))
+  let added = 0
+  let updated = 0
 
-  return { repos, stats }
+  for (const topic of TOPICS) {
+    const started = Date.now()
+    const query = `topic:${topic} stars:>=${base} fork:false archived:false mirror:false pushed:>=${since}`
+    const total = await searchCount(query)
+    if (total > MAX_SEARCH_PAGES * 100) {
+      throw new Error(`слишком много изменений: ${total}`)
+    }
+
+    const stats = { discovered: 0, truncated: [] }
+    const found = new Map()
+    if (total > 0) await collectPages(query, total, found, stats)
+
+    for (const repo of found.values()) {
+      if (map.has(repo.full_name)) updated++
+      else added++
+      map.set(repo.full_name, cacheRepo(repo))
+    }
+
+    console.log(
+      `  topic:${topic} — обновлено ${found.size}, всего ${map.size} (${Math.round(
+        (Date.now() - started) / 1000,
+      )} с)`,
+    )
+  }
+
+  return { repos: [...map.values()], added, updated, since }
+}
+
+async function discover() {
+  const key = discoveryKey()
+  let cached = null
+  try {
+    cached = JSON.parse(await readFile(DISCOVERY_FILE, 'utf8'))
+  } catch {
+    /* кэша ещё нет */
+  }
+
+  const now = Date.now()
+  if (cached && cached.key === key && !process.env.FULL_SYNC) {
+    const age = now - Date.parse(cached.at)
+    if (age >= 0 && age < DISCOVERY_TTL) {
+      console.log(
+        `  кэш поиска: ${cached.repos.length} репозиториев, ${Math.round(age / 60_000)} мин назад`,
+      )
+      return cached.repos
+    }
+
+    const fullAt = Date.parse(cached.fullAt || cached.at)
+    if (now - fullAt < 7 * 86_400_000) {
+      try {
+        const result = await incrementalDiscover(cached)
+        await saveDiscovery(result.repos, new Date(fullAt).toISOString())
+        console.log(
+          `  инкрементальный поиск с ${result.since}: +${result.added}, обновлено ${result.updated}`,
+        )
+        return result.repos
+      } catch (error) {
+        console.warn(`  инкрементальный поиск не удался: ${error.message}. Полный поиск.`)
+      }
+    }
+  }
+
+  console.log('  полный поиск по topics…')
+  const repos = await fullDiscover()
+  await saveDiscovery(repos, new Date().toISOString())
+  return repos
 }
 
 // --------------------------------------------------------------- enrichment
@@ -373,7 +443,17 @@ async function enrichBatch(batch, stats) {
         variables: { ids: batch.map((repo) => repo.node_id) },
       }),
     })
-    const payload = await response.json()
+    let payload
+    try {
+      payload = await response.json()
+    } catch (error) {
+      if (attempt < 3) {
+        console.warn(`  GraphQL: пустой ответ, повтор через 3 с`)
+        await sleep(3_000)
+        continue
+      }
+      throw error
+    }
     const errors = payload.errors ?? []
 
     const rateLimited = errors.some((error) =>
@@ -890,7 +970,7 @@ async function main() {
   }
 
   console.log('Поиск репозиториев…')
-  const { repos } = await discover()
+  const repos = await discover()
   const unique = new Map(repos.map((repo) => [repo.full_name, repo]))
   const list = [...unique.values()].filter((repo) => !blocked.has(repo.full_name.toLowerCase()))
   console.log(`Найдено репозиториев: ${list.length}${blocked.size ? ` (заблокировано: ${blocked.size})` : ''}`)
@@ -910,7 +990,9 @@ async function main() {
 
   for (const repo of list) {
     const cached = freshCache.get(repo.full_name)
-    if (!cached || cached.pushedAt !== repo.pushed_at || !cached.node) continue
+    // Если репозиторий изменился, но свежий ответ не пришёл, показываем прошлую
+    // версию — лучше, чем временно убрать приложение из каталога.
+    if (!cached || !cached.node) continue
     const entry = buildEntry(cached.node, repo)
     if (!entry || seen.has(entry.slug)) continue
     entries.push(entry)
