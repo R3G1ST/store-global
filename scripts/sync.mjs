@@ -10,7 +10,7 @@
  * Запуск: CATALOG_TOKEN=... node scripts/sync.mjs
  * Без токена используется GITHUB_TOKEN / GH_TOKEN / `gh auth token`.
  */
-import { mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/promises'
 import { execSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -19,12 +19,14 @@ const CONFIG = JSON.parse(await readFile(path.join(ROOT, 'catalog.config.json'),
 const OUT_DIR = path.join(ROOT, 'public/data')
 const APP_DIR = path.join(OUT_DIR, 'app')
 const STATE_DIR = path.join(ROOT, '.cache')
-const STATE_FILE = path.join(STATE_DIR, 'state.json')
+const DISCOVERY_FILE = path.join(STATE_DIR, 'discovered.json')
+const NODES_FILE = path.join(STATE_DIR, 'nodes.jsonl')
 const API = 'https://api.github.com'
 
 const SEARCH_DELAY = 2200 // 30 запросов в минуту
-const GRAPHQL_DELAY = 900
 const GRAPHQL_BATCH = Number(process.env.GRAPHQL_BATCH || 25)
+const GRAPHQL_CONCURRENCY = Number(process.env.GRAPHQL_CONCURRENCY || 6)
+const DISCOVERY_TTL = 20 * 60 * 60 * 1000
 const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
 
 const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
@@ -221,7 +223,25 @@ async function collectPages(query, total, found, stats) {
   }
 }
 
+function discoveryKey() {
+  return JSON.stringify({ topics: TOPICS, stars: STARS_MIN })
+}
+
 async function discover() {
+  const key = discoveryKey()
+  try {
+    const cached = JSON.parse(await readFile(DISCOVERY_FILE, 'utf8'))
+    const age = Date.now() - Date.parse(cached.at)
+    if (cached.key === key && age >= 0 && age < DISCOVERY_TTL) {
+      console.log(
+        `  кэш поиска: ${cached.repos.length} репозиториев, ${Math.round(age / 60_000)} мин назад`,
+      )
+      return { repos: cached.repos, stats: { discovered: cached.repos.length, truncated: [] } }
+    }
+  } catch {
+    /* кэша ещё нет */
+  }
+
   const stats = { discovered: 0, truncated: [] }
   const found = new Map()
   const base = Math.max(0, Number(STARS_MIN) || 0)
@@ -237,7 +257,20 @@ async function discover() {
     )
   }
 
-  return { repos: [...found.values()], stats }
+  const repos = [...found.values()].map((repo) => ({
+    full_name: repo.full_name,
+    node_id: repo.node_id,
+    pushed_at: repo.pushed_at,
+    stargazers_count: repo.stargazers_count,
+  }))
+
+  await mkdir(STATE_DIR, { recursive: true })
+  await writeFile(
+    DISCOVERY_FILE,
+    JSON.stringify({ at: new Date().toISOString(), key, repos }),
+  )
+
+  return { repos, stats }
 }
 
 // --------------------------------------------------------------- enrichment
@@ -278,12 +311,35 @@ function chunks(list, size) {
   return out
 }
 
-async function enrichRepos(repos, stats) {
-  const enriched = new Map()
-  const batches = chunks(repos, GRAPHQL_BATCH)
+async function loadNodes() {
+  const map = new Map()
+  try {
+    const raw = await readFile(NODES_FILE, 'utf8')
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const item = JSON.parse(line)
+        map.set(item.n, { pushedAt: item.p, node: item.d ?? null })
+      } catch {
+        /* битая строка — пропускаем */
+      }
+    }
+  } catch {
+    /* кэша ещё нет */
+  }
+  return map
+}
 
-  for (let index = 0; index < batches.length; index++) {
-    const batch = batches[index]
+let appendChain = Promise.resolve()
+
+function appendNodes(lines) {
+  const text = lines.map((line) => `${JSON.stringify(line)}\n`).join('')
+  appendChain = appendChain.then(() => appendFile(NODES_FILE, text))
+  return appendChain
+}
+
+async function enrichBatch(batch, stats) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const response = await api('/graphql', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -293,35 +349,56 @@ async function enrichRepos(repos, stats) {
       }),
     })
     const payload = await response.json()
-    if (payload.errors?.length) {
-      const fatal = payload.errors.filter((error) => error.type !== 'NOT_FOUND')
-      if (fatal.length) throw new Error(`GraphQL: ${JSON.stringify(fatal).slice(0, 400)}`)
-    }
+    const errors = payload.errors ?? []
 
-    const nodes = payload.data?.nodes ?? []
-    nodes.forEach((node, i) => {
-      if (node && !node.isArchived) enriched.set(batch[i].full_name, node)
-    })
-
-    const remaining = payload.data?.rateLimit?.remaining ?? 5000
-    if (remaining < 500) {
+    const rateLimited = errors.some((error) =>
+      /rate limit/i.test(`${error.type ?? ''} ${error.message ?? ''}`),
+    )
+    if (rateLimited) {
       const resetAt = Date.parse(payload.data?.rateLimit?.resetAt ?? '')
       const wait = Number.isFinite(resetAt)
-        ? Math.max(10_000, Math.min(resetAt - Date.now() + 5_000, 60 * 60_000))
-        : 60 * 60_000
-      console.warn(`  GraphQL: осталось ${remaining} очков, ждём ${Math.round(wait / 60_000)} мин`)
+        ? Math.max(10_000, Math.min(resetAt - Date.now() + 5_000, 30 * 60_000))
+        : 60_000
+      console.warn(`  GraphQL: лимит, ждём ${Math.round(wait / 1000)} с`)
       await sleep(wait)
+      continue
     }
 
+    const fatal = errors.filter((error) => error.type !== 'NOT_FOUND')
+    if (fatal.length) throw new Error(`GraphQL: ${JSON.stringify(fatal).slice(0, 400)}`)
+
+    const nodes = payload.data?.nodes ?? []
+    const lines = batch.map((repo, i) => ({
+      n: repo.full_name,
+      p: repo.pushed_at,
+      d: nodes[i] && !nodes[i].isArchived ? nodes[i] : null,
+    }))
+    await appendNodes(lines)
     stats.enriched += batch.length
-    if ((index + 1) % 10 === 0 || index === batches.length - 1) {
-      process.stdout.write(`  обогащено ${stats.enriched}/${repos.length}\r`)
-    }
-    await sleep(GRAPHQL_DELAY)
+    return
   }
-  process.stdout.write('\n')
+  throw new Error('GraphQL: батч не получен после повторов')
+}
 
-  return enriched
+async function enrichRepos(repos, stats) {
+  const batches = chunks(repos, GRAPHQL_BATCH)
+  let cursor = 0
+  let done = 0
+
+  async function worker() {
+    while (cursor < batches.length) {
+      const batch = batches[cursor++]
+      await enrichBatch(batch, stats)
+      done += batch.length
+      if (done % 500 < GRAPHQL_BATCH || done === repos.length) {
+        process.stdout.write(`  обогащено ${done}/${repos.length}\n`)
+      }
+    }
+  }
+
+  const workers = Math.min(GRAPHQL_CONCURRENCY, batches.length)
+  await Promise.all(Array.from({ length: workers }, () => worker()))
+  await appendChain
 }
 
 // ------------------------------------------------------------- entry builder
@@ -568,27 +645,25 @@ ${rows}
 `
 }
 
-async function writeOutput(fresh, reused, generatedAt, stats) {
+async function writeOutput(entries, generatedAt) {
   await mkdir(APP_DIR, { recursive: true })
 
-  const all = [...fresh.map(slim), ...reused.map(({ old }) => old)].sort(
+  const sorted = [...entries].sort(
     (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
   )
-  const capped = all.slice(0, Math.max(1, Number(CONFIG.maxApps) || 30000))
+  const capped = sorted.slice(0, Math.max(1, Number(CONFIG.maxApps) || 30000))
   const index = {
     generatedAt,
     owner: CONFIG.owner,
     total: capped.length,
-    apps: capped,
+    apps: capped.map(slim),
   }
 
   const existing = new Set(await readdir(APP_DIR))
   const keep = new Set(capped.map((entry) => `${entry.slug}.json`))
 
-  for (const entry of fresh) {
-    const filename = `${entry.slug}.json`
-    if (!keep.has(filename)) continue
-    await writeFile(path.join(APP_DIR, filename), JSON.stringify(entry))
+  for (const entry of capped) {
+    await writeFile(path.join(APP_DIR, `${entry.slug}.json`), JSON.stringify(entry))
   }
 
   for (const filename of existing) {
@@ -598,7 +673,7 @@ async function writeOutput(fresh, reused, generatedAt, stats) {
   await writeFile(path.join(OUT_DIR, 'index.json'), JSON.stringify(index))
   await writeFile(path.join(OUT_DIR, 'feed.xml'), rss(capped))
 
-  stats.total = capped.length
+  return capped.length
 }
 
 // --------------------------------------------------------------------- main
@@ -607,102 +682,53 @@ async function main() {
   const started = Date.now()
   await mkdir(STATE_DIR, { recursive: true })
 
-  let state = { rejected: {}, lastRun: null }
-  try {
-    state = { ...state, ...JSON.parse(await readFile(STATE_FILE, 'utf8')) }
-  } catch {
-    /* первый запуск */
-  }
-
-  let previous = new Map()
-  try {
-    const old = JSON.parse(await readFile(path.join(OUT_DIR, 'index.json'), 'utf8'))
-    previous = new Map((old.apps ?? []).map((app) => [app.slug, app]))
-  } catch {
-    /* каталога ещё нет */
-  }
-
-  const existingFiles = new Set(await readdir(APP_DIR).catch(() => []))
-
   console.log('Поиск репозиториев…')
-  const { repos, stats: searchStats } = await discover()
-  console.log(`Найдено репозиториев: ${repos.length}`)
+  const { repos } = await discover()
+  const unique = new Map(repos.map((repo) => [repo.full_name, repo]))
+  const list = [...unique.values()]
+  console.log(`Найдено репозиториев: ${list.length}`)
 
-  const toEnrich = []
-  const reused = []
-  for (const repo of repos) {
-    const slug = makeSlug(repo.full_name)
-    const old = previous.get(slug)
-    if (old && old.pushedAt === repo.pushed_at && existingFiles.has(`${slug}.json`)) {
-      reused.push({ slug, old })
-      continue
-    }
-    if (state.rejected?.[repo.full_name] === repo.pushed_at) continue
-    toEnrich.push(repo)
-  }
-  console.log(`Без изменений: ${reused.length}, к обогащению: ${toEnrich.length}`)
+  const cache = await loadNodes()
+  const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
+  console.log(`В кэше: ${list.length - toEnrich.length}, к обогащению: ${toEnrich.length}`)
 
-  const enrichStats = { enriched: 0 }
-  const enriched = await enrichRepos(toEnrich, enrichStats)
-
-  const fresh = []
-  const reusedKept = []
-  const rejected = { ...(state.rejected ?? {}) }
-  const discoveredNames = new Set(repos.map((repo) => repo.full_name))
-  const seenSlugs = new Set()
-
-  // Переиспользованные приложения не трогаем, но удаляем те, что пропали из выдачи.
-  for (const { slug, old } of reused) {
-    if (!discoveredNames.has(old.repo)) continue
-    reusedKept.push({ slug, old })
-    seenSlugs.add(slug)
+  if (toEnrich.length > 0) {
+    await enrichRepos(toEnrich, { enriched: 0 })
   }
 
-  for (const repo of toEnrich) {
-    const node = enriched.get(repo.full_name)
-    const previousEntry = previous.get(makeSlug(repo.full_name))
-    if (!node) {
-      rejected[repo.full_name] = repo.pushed_at
-      continue
-    }
-    const entry = buildEntry(node, repo, previousEntry)
-    if (!entry) {
-      rejected[repo.full_name] = repo.pushed_at
-      continue
-    }
-    delete rejected[repo.full_name]
-    if (!seenSlugs.has(entry.slug)) {
-      fresh.push(entry)
-      seenSlugs.add(entry.slug)
-    }
-  }
+  const freshCache = await loadNodes()
+  const entries = []
+  const seen = new Set()
 
-  for (const [name, pushedAt] of Object.entries(rejected)) {
-    if (!discoveredNames.has(name)) delete rejected[name]
-    else if (pushedAt == null) delete rejected[name]
+  for (const repo of list) {
+    const cached = freshCache.get(repo.full_name)
+    if (!cached || cached.pushedAt !== repo.pushed_at || !cached.node) continue
+    const entry = buildEntry(cached.node, repo)
+    if (!entry || seen.has(entry.slug)) continue
+    entries.push(entry)
+    seen.add(entry.slug)
   }
 
   const generatedAt = new Date().toISOString()
+  const total = await writeOutput(entries, generatedAt)
 
-  await writeOutput(fresh, reusedKept, generatedAt, searchStats)
-  await writeFile(
-    STATE_FILE,
-    JSON.stringify({ rejected, lastRun: generatedAt, discovered: repos.length }, null, 0),
-  )
+  // Компактим кэш: оставляем только репозитории текущей выдачи.
+  const compact = list
+    .map((repo) => {
+      const cached = freshCache.get(repo.full_name)
+      return cached ? { n: repo.full_name, p: cached.pushedAt, d: cached.node } : null
+    })
+    .filter(Boolean)
+  await writeFile(NODES_FILE, compact.map((line) => `${JSON.stringify(line)}\n`).join(''))
 
-  const accepted = reusedKept.length + fresh.length
   console.log(
     [
       '',
       `Готово за ${Math.round((Date.now() - started) / 60_000)} мин`,
-      `  найдено репозиториев: ${repos.length}`,
-      `  из них приложений: ${accepted}`,
-      `  отклонено (нет релиза с файлами): ${Object.keys(rejected).length}`,
-      `  переиспользовано без запросов: ${reused.length}`,
-      searchStats.truncated.length ? `  срезов без деления: ${searchStats.truncated.length}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n'),
+      `  репозиториев в выдаче: ${list.length}`,
+      `  приложений: ${total}`,
+      `  проверено запросами: ${toEnrich.length}`,
+    ].join('\n'),
   )
 }
 
