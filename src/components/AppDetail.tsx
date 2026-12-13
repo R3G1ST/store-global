@@ -172,11 +172,17 @@ export function AppDetail({ apps }: Props) {
           <AppIcon app={app} large />
           <div className="detail-title">
             <h1>{app.name}</h1>
+            <a className="repo-name" href={app.repoUrl} target="_blank" rel="noopener noreferrer">
+              github.com/{app.repo}
+            </a>
             <p>{app.tagline}</p>
             <div className="detail-inline">
               <span className="ver">v{app.version}</span>
               {app.prerelease && <span className="tag tag-beta">{t('badge.beta')}</span>}
               {isNew && <span className="tag tag-new">{t('badge.new')}</span>}
+              <span className="tag tag-warn" title={t('detail.disclaimer')}>
+                {t('badge.unverified')}
+              </span>
               <span className="when">{timeAgo(app.publishedAt, lang)}</span>
               {app.stars > 0 && (
                 <span className="when" title={t('app.stars')}>
@@ -254,7 +260,20 @@ export function AppDetail({ apps }: Props) {
           </span>
           <span>
             {t('app.license')}{' '}
-            <b>{app.license ?? t('app.licenseMissing')}</b>
+            {app.license ? (
+              <b>
+                <a
+                  className="inline-link"
+                  href={`https://spdx.org/licenses/${app.license}.html`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {app.license}
+                </a>
+              </b>
+            ) : (
+              <b className="warn">{t('app.licenseMissing')}</b>
+            )}
           </span>
         </div>
 
@@ -297,7 +316,10 @@ export function AppDetail({ apps }: Props) {
         )}
 
         <section className="detail-section">
-          <h2>{t('app.files', { os: active ? PLATFORM_META[active].label : '' })}</h2>
+          <h2>
+            {t('app.files', { os: active ? PLATFORM_META[active].label : '' })}
+            {files.length > 0 && <span className="count">{files.length}</span>}
+          </h2>
 
           {available.length > 1 && (
             <div className="tabs">

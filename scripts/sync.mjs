@@ -66,6 +66,7 @@ const ARCHIVE_EXT = /\.(zip|7z|tar|tgz|tar\.gz|tar\.xz|tar\.bz2)$/i
 const IGNORED_EXT = /\.(sha256|sha256sum|sha512|md5|sig|asc|txt|json|yml|yaml|toml|xml|blockmap|html)$/i
 
 const CATEGORY_RULES = [
+  ['games', ['game', 'games', 'gaming', 'emulator', 'emulation', 'game-engine', 'minecraft', 'puzzle', 'arcade']],
   ['streaming', ['streaming', 'iptv', 'media-server', 'plex', 'jellyfin', 'stremio', 'video-streaming']],
   ['security', ['security', 'vpn', 'proxy', 'privacy', 'password', 'password-manager', 'encryption', 'firewall', 'adblock', '2fa', 'pentest']],
   ['communication', ['communication', 'chat', 'messaging', 'email', 'mail', 'matrix', 'discord', 'telegram', 'slack', 'signal', 'irc', 'voip']],
@@ -76,11 +77,14 @@ const CATEGORY_RULES = [
 ]
 
 const CATEGORY_HINTS = [
-  ['security', /\b(vpn|proxy|password manager|firewall|encrypt)/i],
-  ['streaming', /\b(iptv|media server|streaming server|plex|jellyfin)/i],
-  ['communication', /\b(messenger|chat client|e-?mail client)/i],
-  ['productivity', /\b(note[- ]taking|to-?do|task manager|calendar)/i],
-  ['media', /\b(video|audio|music|media|movie) (player|editor|converter)/i],
+  ['games', /\b(game|games|chess|emulator|minecraft|puzzle|arcade|pokemon|sudoku|solitaire|roguelike)\b/i],
+  ['streaming', /\b(iptv|media server|streaming server|plex|jellyfin)\b/i],
+  ['security', /\b(vpn|proxy|password manager|firewall|encrypt|authenticator|2fa)\b/i],
+  ['communication', /\b(messenger|chat client|e-?mail client|\bchat\b|\bmail\b)\b/i],
+  ['productivity', /\b(note[- ]taking|to-?do|task manager|calendar|planner|kanban)\b/i],
+  ['media', /\b(video|audio|music|media|movie|photo) (player|editor|converter|library)\b/i],
+  ['utilities', /\b(cleaner|cleanup|backup|monitor|clipboard|screenshot|launcher|converter|downloader|installer|updater)\b/i],
+  ['tools', /\b(editor|terminal|shell|\bcli\b|code editor|debug|\bapi\b|\bmcp\b|\bagent\b|\bllm\b|docker|kubernetes|database)\b/i],
 ]
 
 // ---------------------------------------------------------------- utilities
@@ -465,13 +469,22 @@ function prettifyNamePart(value) {
   return spaced.replace(/(^|\s)(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase())
 }
 
+const GENERIC_NAMES = /^(releases?|downloads?|latest|build|builds|binaries|dist|desktop|app|gui|client|server|tool|tools)$/i
+
+function cleanRepoName(value) {
+  return String(value ?? '')
+    .replace(/[-_.](on[-_.])?releases?$/i, '')
+    .replace(/[-_.](downloads?|binaries|builds?|dist|nightly)$/i, '')
+}
+
 function prettyName(repository) {
   const [owner, name] = String(repository).split('/')
-  const display = prettifyNamePart(name)
-  if (display && !/^(releases?|downloads?|binaries|builds?|dist)$/i.test(display)) {
-    return display
-  }
-  return prettifyNamePart(owner) || display || repository
+  const display = prettifyNamePart(cleanRepoName(name))
+  if (display && !GENERIC_NAMES.test(display)) return display
+
+  const ownerDisplay = prettifyNamePart(owner)
+  if (ownerDisplay && !GENERIC_NAMES.test(ownerDisplay)) return ownerDisplay
+  return display || ownerDisplay || repository
 }
 
 function versionFromTag(tag) {
@@ -534,16 +547,35 @@ function platformForAsset(name, topics) {
   return null
 }
 
-function categoryFor(topics, description) {
+function categoryFor(topics, description, name) {
   const set = new Set(topics.map((topic) => topic.toLowerCase()))
   for (const [category, keys] of CATEGORY_RULES) {
     if (keys.some((key) => set.has(key))) return category
   }
-  const text = `${description ?? ''}`
+  const text = `${name ?? ''} ${description ?? ''}`
   for (const [category, pattern] of CATEGORY_HINTS) {
     if (pattern.test(text)) return category
   }
   return 'apps'
+}
+
+const EXT_PRIORITY = {
+  dmg: 0, pkg: 1, mpkg: 1,
+  exe: 0, msi: 1, msix: 1,
+  appimage: 0, deb: 1, rpm: 2, flatpak: 2, snap: 3,
+  apk: 0, aab: 1, ipa: 0,
+}
+
+const ARCH_PRIORITY = { universal: 0, arm64: 1, x64: 2, x86: 3, null: 4 }
+
+function sortAssets(list) {
+  return list.sort((a, b) => {
+    const ext = (EXT_PRIORITY[a.ext] ?? 9) - (EXT_PRIORITY[b.ext] ?? 9)
+    if (ext !== 0) return ext
+    const arch = (ARCH_PRIORITY[a.arch ?? 'null'] ?? 4) - (ARCH_PRIORITY[b.arch ?? 'null'] ?? 4)
+    if (arch !== 0) return arch
+    return b.downloads - a.downloads
+  })
 }
 
 function buildAssets(node, topics) {
@@ -565,6 +597,8 @@ function buildAssets(node, topics) {
       arch: detectArch(asset.name),
     })
   }
+
+  for (const platform of Object.keys(assets)) sortAssets(assets[platform])
 
   const platforms = PLATFORM_ORDER.filter((platform) => assets[platform]?.length)
   if (platforms.length === 0) return null
@@ -589,6 +623,7 @@ function buildEntry(node, repo, previous) {
   const tagline = truncate(description, 160)
   const version = versionFromTag(release.tagName)
   const slug = makeSlug(fullName)
+  const name = prettyName(fullName)
 
   const history = [...(node.releases?.nodes ?? [])]
     .reverse()
@@ -603,12 +638,12 @@ function buildEntry(node, repo, previous) {
   return {
     slug,
     repo: fullName,
-    name: prettyName(fullName),
+    name,
     tagline:
       tagline ||
       description ||
       `Приложение для ${platforms.map((platform) => PLATFORM_LABEL[platform]).join(', ')}`,
-    category: categoryFor(topics, description),
+    category: categoryFor(topics, description, name),
     icon: previous?.icon ?? null,
     topics,
     homepage: node.homepageUrl || null,
@@ -638,16 +673,25 @@ function buildEntry(node, repo, previous) {
 // ------------------------------------------------------------------- output
 
 function slim(entry) {
-  const {
-    description,
-    screenshots,
-    notes,
-    assets,
-    history,
-    ...rest
-  } = entry
-  return rest
+  return {
+    slug: entry.slug,
+    repo: entry.repo,
+    name: entry.name,
+    tagline: entry.tagline,
+    category: entry.category,
+    icon: entry.icon,
+    topics: entry.topics.slice(0, 6),
+    license: entry.license,
+    stars: entry.stars,
+    version: entry.version,
+    prerelease: entry.prerelease,
+    publishedAt: entry.publishedAt,
+    downloads: entry.downloads,
+    files: entry.files,
+    platforms: entry.platforms,
+  }
 }
+
 
 function rss(items) {
   const esc = (value) =>
@@ -685,6 +729,30 @@ ${rows}
   </channel>
 </rss>
 `
+}
+
+function dedupeKey(repo) {
+  const [owner, name] = String(repo).toLowerCase().split('/')
+  return `${owner}/${String(name ?? '').replace(
+    /[-_.](releases?|downloads?|binaries|builds?|app|desktop|gui|client)$/,
+    '',
+  )}`
+}
+
+function dedupeEntries(entries) {
+  const map = new Map()
+  for (const entry of entries) {
+    const key = dedupeKey(entry.repo)
+    const prev = map.get(key)
+    if (
+      !prev ||
+      entry.stars > prev.stars ||
+      (entry.stars === prev.stars && entry.publishedAt > prev.publishedAt)
+    ) {
+      map.set(key, entry)
+    }
+  }
+  return [...map.values()]
 }
 
 async function writeOutput(entries, generatedAt) {
@@ -752,8 +820,9 @@ async function main() {
     seen.add(entry.slug)
   }
 
+  const uniqueEntries = dedupeEntries(entries)
   const generatedAt = new Date().toISOString()
-  const total = await writeOutput(entries, generatedAt)
+  const total = await writeOutput(uniqueEntries, generatedAt)
 
   // Компактим кэш: оставляем только репозитории текущей выдачи.
   const compact = list
@@ -770,6 +839,7 @@ async function main() {
       `Готово за ${Math.round((Date.now() - started) / 60_000)} мин`,
       `  репозиториев в выдаче: ${list.length}`,
       `  приложений: ${total}`,
+      `  дублей объединено: ${entries.length - uniqueEntries.length}`,
       `  проверено запросами: ${toEnrich.length}`,
       `  пропущено из-за ошибок: ${stats.failed ?? 0}`,
     ].join('\n'),

@@ -1634,3 +1634,36 @@ html[data-theme='light'] .prose a {
 .foot-note {
   color: var(--muted-2);
 }
+
+.repo-name {
+  display: inline-block;
+  margin: -4px 0 8px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.repo-name:hover {
+  color: var(--text);
+}
+
+.tag-warn {
+  border: 1px solid rgba(245, 166, 35, 0.35);
+  background: rgba(245, 166, 35, 0.1);
+  color: #f5a623;
+}
+
+.detail-section h2 .count {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.warn {
+  color: #f5a623;
+}

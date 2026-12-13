@@ -33,28 +33,28 @@ export interface AppSlim {
   category: string
   icon: string | null
   topics: string[]
-  homepage: string | null
   license: string | null
   stars: number
   version: string
-  tag: string
   prerelease: boolean
   publishedAt: string
-  pushedAt: string
   downloads: number
   files: number
   platforms: PlatformId[]
-  repoUrl: string
-  releasesUrl: string
 }
 
 /** Полная запись со страницы приложения: data/app/<slug>.json. */
 export interface AppEntry extends AppSlim {
+  tag: string
+  homepage: string | null
+  pushedAt: string
   description: string
   screenshots: string[]
   notes: string
   assets: Partial<Record<PlatformId, Asset[]>>
   history: ReleaseRef[]
+  repoUrl: string
+  releasesUrl: string
 }
 
 export interface StoreData {

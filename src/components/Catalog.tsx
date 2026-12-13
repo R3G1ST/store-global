@@ -10,6 +10,8 @@ type SortKey = 'updated' | 'downloads' | 'stars' | 'name'
 
 const CATEGORY_ORDER = [
   'media',
+  'streaming',
+  'games',
   'security',
   'tools',
   'utilities',
@@ -20,6 +22,17 @@ const CATEGORY_ORDER = [
 ]
 
 const SORT_KEYS: SortKey[] = ['updated', 'downloads', 'stars', 'name']
+
+function matchScore(app: AppSlim, needle: string): number {
+  const name = app.name.toLowerCase()
+  if (name === needle) return 0
+  if (name.startsWith(needle)) return 1
+  if (name.includes(needle)) return 2
+  if (app.tagline.toLowerCase().includes(needle)) return 3
+  if (app.topics.some((topic) => topic.includes(needle))) return 4
+  if (app.repo.toLowerCase().includes(needle)) return 5
+  return 6
+}
 const PAGE_SIZE = 60
 
 interface Props {
@@ -148,6 +161,10 @@ export function Catalog({ apps, loading, error }: Props) {
     })
 
     return filtered.sort((a, b) => {
+      if (needle) {
+        const score = matchScore(a, needle) - matchScore(b, needle)
+        if (score !== 0) return score
+      }
       if (sort === 'name') return a.name.localeCompare(b.name, lang)
       if (sort === 'downloads') return b.downloads - a.downloads
       if (sort === 'stars') return b.stars - a.stars

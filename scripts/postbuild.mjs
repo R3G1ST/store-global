@@ -24,6 +24,7 @@ const PLATFORM_LABELS = {
 const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
 
 const SCHEMA_CATEGORIES = {
+  games: 'GameApplication',
   media: 'MultimediaApplication',
   streaming: 'MultimediaApplication',
   security: 'SecurityApplication',
@@ -36,6 +37,7 @@ const SCHEMA_CATEGORIES = {
 
 const OG_CATEGORIES = [
   ['store', 'R3 Index', 'Приложения с открытым исходным кодом'],
+  ['games', 'Игры', 'Игры, эмуляторы и игровые движки'],
   ['media', 'Медиа', 'Плееры, галереи, музыка и видео'],
   ['streaming', 'Стриминг', 'Медиасерверы и IPTV'],
   ['security', 'Безопасность', 'VPN, шифрование и приватность'],
@@ -65,6 +67,7 @@ function metaTags({ title, description, url, image }) {
     <meta property="og:title" content="${esc(title)}" />
     <meta property="og:description" content="${esc(description)}" />
     <meta property="og:image" content="${esc(image)}" />
+    <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -89,7 +92,7 @@ function jsonLd(app) {
     operatingSystem: platforms.map((p) => PLATFORM_LABELS[p]).join(', '),
     softwareVersion: app.version,
     url: `${SITE_URL}/app/${app.slug}/`,
-    codeRepository: app.repoUrl,
+    codeRepository: app.repoUrl || `https://github.com/${app.repo}`,
     ...(app.license ? { license: `https://spdx.org/licenses/${app.license}.html` } : {}),
     ...(primaryAsset ? { downloadUrl: primaryAsset.url } : {}),
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -99,9 +102,16 @@ function jsonLd(app) {
   return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`
 }
 
+function ogText(value) {
+  return String(value ?? '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function ogSvg(title, subtitle) {
-  const safeTitle = esc(title).slice(0, 60)
-  const safeSub = esc(subtitle).slice(0, 90)
+  const safeTitle = esc(ogText(title).slice(0, 60))
+  const safeSub = esc(ogText(subtitle).slice(0, 90))
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -130,8 +140,8 @@ async function generateOg() {
   await mkdir(dir, { recursive: true })
   for (const [slug, title, subtitle] of OG_CATEGORIES) {
     await sharp(Buffer.from(ogSvg(title, subtitle)))
-      .png({ compressionLevel: 9 })
-      .toFile(path.join(dir, `${slug}.png`))
+      .jpeg({ quality: 86, mozjpeg: true })
+      .toFile(path.join(dir, `${slug}.jpg`))
   }
 }
 
@@ -147,13 +157,17 @@ async function generateIcons() {
 
 function appImage(category) {
   return OG_CATEGORIES.some(([slug]) => slug === category)
-    ? `${SITE_URL}/data/og/${category}.png`
-    : `${SITE_URL}/data/og/store.png`
+    ? `${SITE_URL}/data/og/${category}.jpg`
+    : `${SITE_URL}/data/og/store.jpg`
 }
+
+const OG_STARS_MIN = Number(process.env.OG_STARS_MIN || 500)
 
 async function main() {
   const index = JSON.parse(await readFile('public/data/index.json', 'utf8'))
   const template = await readFile(path.join(DIST, 'index.html'), 'utf8')
+  const topApps = index.apps.filter((app) => app.stars >= OG_STARS_MIN)
+  const topSlugs = new Set(topApps.map((app) => app.slug))
   const urls = [`${SITE_URL}/`]
 
   for (const app of index.apps) {
@@ -168,7 +182,9 @@ async function main() {
     const description =
       app.tagline || `Приложение для ${app.platforms.map((p) => PLATFORM_LABELS[p]).join(', ')}`
     const url = `${SITE_URL}/app/${app.slug}/`
-    const image = appImage(app.category)
+    const image = topSlugs.has(app.slug)
+      ? `${SITE_URL}/data/og/${app.slug}.jpg`
+      : appImage(app.category)
 
     let html = template
       .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(`${app.name} — ${SITE_NAME}`)}</title>`)
@@ -214,9 +230,21 @@ ${urls
   await writeFile(path.join(DIST, '404.html'), notFound)
 
   await generateOg()
+
+  const ogDir = path.join(DIST, 'data/og')
+  for (const app of topApps) {
+    await sharp(Buffer.from(ogSvg(app.name, app.tagline)))
+      .jpeg({ quality: 86, mozjpeg: true })
+      .toFile(path.join(ogDir, `${app.slug}.jpg`))
+  }
+
   await generateIcons()
 
-  console.log(`Статические страницы: ${index.apps.length} → dist/app/*/index.html`)
+  console.log(
+    `Статические страницы: ${index.apps.length} → dist/app/*/index.html, OG: ${
+      topApps.length + OG_CATEGORIES.length
+    }`,
+  )
 }
 
 main().catch((error) => {

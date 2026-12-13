@@ -1,42 +1,63 @@
 #!/usr/bin/env node
 /**
  * Выборочная проверка ссылок на файлы релизов.
- * HEAD по первым N ассетам, чтобы не гонять тысячи запросов.
+ * Работает с уже задеплоенным сайтом: забирает index.json и detail-файлы.
+ *
+ *   BASE_URL=https://r3g1st.github.io/store-global CHECK_LIMIT=100 node scripts/check-links.mjs
  */
-import { readFile } from 'node:fs/promises'
-import path from 'node:path'
+const BASE = (process.env.BASE_URL || 'https://r3g1st.github.io/store-global').replace(/\/+$/, '')
+const LIMIT = Number(process.env.CHECK_LIMIT || 100)
 
-const LIMIT = Number(process.env.CHECK_LIMIT || 40)
+async function getJson(path) {
+  const response = await fetch(`${BASE}${path}`, {
+    headers: { 'cache-control': 'no-cache' },
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status} для ${path}`)
+  return response.json()
+}
 
 async function main() {
-  const index = JSON.parse(await readFile('public/data/index.json', 'utf8'))
-  const sample = index.apps.slice(0, LIMIT)
+  const index = await getJson('/data/index.json')
+  const apps = index.apps ?? []
+  const step = Math.max(1, Math.floor(apps.length / LIMIT))
+  const sample = apps.filter((_, i) => i % step === 0).slice(0, LIMIT)
+
+  let checked = 0
   let failed = 0
 
-  for (const app of sample) {
-    let detail
-    try {
-      detail = JSON.parse(await readFile(path.join('public/data/app', `${app.slug}.json`), 'utf8'))
-    } catch {
-      failed++
-      console.error(`FAIL нет detail для ${app.slug}`)
-      continue
-    }
-
-    const assets = Object.values(detail.assets ?? {}).flat().slice(0, 2)
-    for (const asset of assets) {
+  const queue = [...sample]
+  async function worker() {
+    while (queue.length > 0) {
+      const app = queue.shift()
       try {
-        const response = await fetch(asset.url, { method: 'HEAD', redirect: 'follow' })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const detail = await getJson(`/data/app/${app.slug}.json`)
+        const assets = Object.values(detail.assets ?? {}).flat().slice(0, 2)
+        for (const asset of assets) {
+          checked++
+          try {
+            const response = await fetch(asset.url, {
+              method: 'HEAD',
+              redirect: 'follow',
+              signal: AbortSignal.timeout(20_000),
+            })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          } catch (error) {
+            failed++
+            console.error(`FAIL ${app.slug}: ${asset.name} — ${error.message}`)
+          }
+        }
       } catch (error) {
         failed++
-        console.error(`FAIL ${app.slug}: ${asset.name} — ${error.message}`)
+        console.error(`FAIL ${app.slug}: ${error.message}`)
       }
     }
   }
 
-  console.log(failed ? `Проблем: ${failed}` : `Проверено приложений: ${sample.length}`)
-  if (failed) process.exitCode = 1
+  await Promise.all(Array.from({ length: 5 }, () => worker()))
+
+  console.log(`Проверено приложений: ${sample.length}, файлов: ${checked}, проблем: ${failed}`)
+  if (failed > 0) process.exitCode = 1
 }
 
 main().catch((error) => {

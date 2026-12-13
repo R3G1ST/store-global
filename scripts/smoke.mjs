@@ -43,10 +43,10 @@ check('JSON приложения', async () => {
 })
 
 check('OG-картинка', async () => {
-  const response = await fetch(`${BASE}/data/og/store.png`)
+  const response = await fetch(`${BASE}/data/og/store.jpg`)
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`)
-  if (!(response.headers.get('content-type') || '').includes('image/png')) {
-    throw new Error('не PNG')
+  if (!(response.headers.get('content-type') || '').includes('image/jpeg')) {
+    throw new Error('не JPEG')
   }
 })
 
