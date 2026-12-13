@@ -91,7 +91,7 @@ async function rateLimit(env, ip) {
   return true
 }
 
-async function dispatch(repo, env) {
+async function dispatch(repo, env, defer = false) {
   if (!env.DB || !env.GITHUB_TOKEN) return false
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return false
 
@@ -106,7 +106,7 @@ async function dispatch(repo, env) {
   const response = await github(`/repos/${env.GITHUB_REPO}/dispatches`, env, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ event_type: 'add-repo', client_payload: { repo } }),
+    body: JSON.stringify({ event_type: 'add-repo', client_payload: { repo, defer } }),
   })
 
   if (!response.ok) return false
@@ -118,20 +118,31 @@ async function dispatch(repo, env) {
 
 async function autoIngest(items, env) {
   if (!env.DB || env.AUTO_INGEST !== 'true') return
+
+  const now = Date.now()
+  const last = await env.DB.prepare('SELECT value FROM meta WHERE key = ?')
+    .bind('lastAuto')
+    .first()
+  if (last && now - Number(last.value) < 5 * 60_000) return
+
   const day = new Date().toISOString().slice(0, 10)
   const key = `daily:${day}`
   const row = await env.DB.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first()
-  let count = Number(row?.value ?? 0)
+  const count = Number(row?.value ?? 0)
   if (count >= 25) return
 
-  for (const item of items.slice(0, 3)) {
-    if (count >= 25) break
-    if ((item.stargazers_count ?? 0) < 5) continue
-    if (await dispatch(item.full_name, env)) count++
+  const item = items.find((entry) => (entry.stargazers_count ?? 0) >= 5)
+  if (!item) return
+
+  // defer: добавить в curated и дождаться плановой пересборки, а не запускать её сразу
+  if (await dispatch(item.full_name, env, true)) {
+    await env.DB.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+      .bind(key, String(count + 1))
+      .run()
+    await env.DB.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+      .bind('lastAuto', String(now))
+      .run()
   }
-  await env.DB.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
-    .bind(key, String(count))
-    .run()
 }
 
 async function search(request, env) {
