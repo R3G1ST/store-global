@@ -20,7 +20,19 @@ const CATEGORY_ORDER = [
   'apps',
 ]
 
-const SORT_KEYS: SortKey[] = ['updated', 'downloads', 'stars', 'name']
+const SORT_KEYS: SortKey[] = ['stars', 'updated', 'downloads', 'name']
+
+const CATEGORY_SYNONYMS: Record<string, string> = {
+  games: 'игры игра игровой game games gaming эмулятор',
+  media: 'медиа видео музыка плеер player media',
+  streaming: 'стриминг iptv потоковое streaming',
+  security: 'безопасность vpn пароль приватность security',
+  tools: 'инструменты редактор терминал tools editor',
+  utilities: 'утилиты очистка бэкап utilities',
+  communication: 'общение чат почта communication chat',
+  productivity: 'продуктивность заметки задачи productivity notes',
+  apps: 'приложения apps',
+}
 
 function matchScore(app: AppSlim, needle: string): number {
   const name = app.name.toLowerCase()
@@ -50,7 +62,7 @@ export function Catalog({ apps, loading, error }: Props) {
 
   const query = params.get('q') ?? ''
   const sortParam = params.get('sort') as SortKey | null
-  const sort: SortKey = sortParam && SORT_KEYS.includes(sortParam) ? sortParam : 'updated'
+  const sort: SortKey = sortParam && SORT_KEYS.includes(sortParam) ? sortParam : 'stars'
   const favOnly = params.get('fav') === '1'
   const licensed = params.get('lic') === '1'
 
@@ -155,7 +167,16 @@ export function Catalog({ apps, loading, error }: Props) {
       if (platform !== 'all' && !app.platforms.includes(platform)) return false
       if (category !== 'all' && app.category !== category) return false
       if (!needle) return true
-      const hay = [app.name, app.tagline, app.category, app.slug, app.repo, ...app.topics]
+      const hay = [
+        app.name,
+        app.tagline,
+        app.category,
+        categoryLabel(app.category, t),
+        CATEGORY_SYNONYMS[app.category] ?? '',
+        app.slug,
+        app.repo,
+        ...app.topics,
+      ]
         .join(' ')
         .toLowerCase()
       return hay.includes(needle)
@@ -171,7 +192,7 @@ export function Catalog({ apps, loading, error }: Props) {
       if (sort === 'stars') return b.stars - a.stars
       return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
     })
-  }, [apps, platform, category, favOnly, licensed, query, sort, lang, favorites])
+  }, [apps, platform, category, favOnly, licensed, query, sort, lang, t, favorites])
 
   if (loading) {
     return (
@@ -235,7 +256,7 @@ export function Catalog({ apps, loading, error }: Props) {
           <select
             className="sortsel"
             value={sort}
-            onChange={(event) => setParam('sort', event.target.value, 'updated')}
+            onChange={(event) => setParam('sort', event.target.value, 'stars')}
             aria-label={t('catalog.title')}
           >
             <option value="updated">{t('sort.updated')}</option>
