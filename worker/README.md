@@ -13,9 +13,10 @@ cd worker
 npm i -g wrangler
 wrangler login
 
-# 1. Создай KV
-wrangler kv namespace create CACHE
-# скопируй id в wrangler.toml → [[kv_namespaces]] → id
+# 1. Создай D1
+wrangler d1 create r3-index
+# скопируй database_id в wrangler.toml → [[d1_databases]] → database_id
+wrangler d1 execute r3-index --remote --file=schema.sql
 
 # 2. Токен GitHub (classic PAT, scope repo; нужен для repository_dispatch)
 wrangler secret put GITHUB_TOKEN
@@ -82,5 +83,7 @@ Workflow `Add repo` добавляет их в `curated.json` и запуска�
 ## Ограничения
 
 - Cloudflare Workers free: 100 тыс. запросов/день — с запасом.
+- D1 free: 5 млн строк/день на чтение и 100 тыс. на запись — сессий и очереди хватает.
+- Лимиты запросов и кэш поиска хранятся в памяти изолята и квоту D1 не тратят.
 - GitHub PAT лежит только в секретах Worker'а.
 - Если Worker недоступен, сайт автоматически использует прямой GitHub API.

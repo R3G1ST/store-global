@@ -9,6 +9,7 @@ GITHUB_REPO = "R3G1ST/store-global"
 # true — топ-2 результата каждого поиска автоматически уходят в очередь
 AUTO_INGEST = "true"
 
-[[kv_namespaces]]
-binding = "CACHE"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+[[d1_databases]]
+binding = "DB"
+database_name = "r3-index"
+database_id = "59296809-ef4a-4509-ba35-888b757dda04"

@@ -60,31 +60,47 @@ function safeRedirect(value, env) {
 }
 
 async function sessionFrom(request, env) {
+  if (!env.DB) return null
   const header = request.headers.get('authorization') || ''
   const id = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (!id) return null
-  const raw = await env.CACHE.get(`sess:${id}`)
-  if (!raw) return null
-  try {
-    return { id, ...JSON.parse(raw) }
-  } catch {
-    return null
-  }
+  const row = await env.DB.prepare(
+    'SELECT token, login, created_at FROM sessions WHERE id = ?',
+  )
+    .bind(id)
+    .first()
+  if (!row || Date.now() - Number(row.created_at) > 30 * DAY) return null
+  return { id, token: row.token, login: row.login }
 }
+
+// In-memory лимиты и кэш: не тратят квоту KV (на free-плане 1000 записей/день).
+const buckets = new Map()
+const searchCache = new Map()
 
 async function rateLimit(env, ip) {
   const minute = Math.floor(Date.now() / 60_000)
-  const key = `rl:${ip}:${minute}`
-  const current = Number((await env.CACHE.get(key)) || 0)
+  const key = `${ip}:${minute}`
+  const current = buckets.get(key) ?? 0
   if (current >= 40) return false
-  await env.CACHE.put(key, String(current + 1), { expirationTtl: 120 })
+  buckets.set(key, current + 1)
+  if (buckets.size > 4000) {
+    for (const item of buckets.keys()) {
+      if (!item.endsWith(`:${minute}`)) buckets.delete(item)
+    }
+  }
   return true
 }
 
 async function dispatch(repo, env) {
+  if (!env.DB || !env.GITHUB_TOKEN) return false
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return false
 
-  const queued = await env.CACHE.get(`q:${repo.toLowerCase()}`)
+  const key = repo.toLowerCase()
+  const queued = await env.DB.prepare(
+    'SELECT repo FROM queue WHERE repo = ? AND queued_at > ?',
+  )
+    .bind(key, Date.now() - 7 * DAY)
+    .first()
   if (queued) return true
 
   const response = await github(`/repos/${env.GITHUB_REPO}/dispatches`, env, {
@@ -94,17 +110,18 @@ async function dispatch(repo, env) {
   })
 
   if (!response.ok) return false
-  await env.CACHE.put(`q:${repo.toLowerCase()}`, new Date().toISOString(), {
-    expirationTtl: 7 * DAY / 1000,
-  })
+  await env.DB.prepare('INSERT OR REPLACE INTO queue (repo, queued_at) VALUES (?, ?)')
+    .bind(key, Date.now())
+    .run()
   return true
 }
 
 async function autoIngest(items, env) {
-  if (env.AUTO_INGEST !== 'true') return
+  if (!env.DB || env.AUTO_INGEST !== 'true') return
   const day = new Date().toISOString().slice(0, 10)
   const key = `daily:${day}`
-  let count = Number((await env.CACHE.get(key)) || 0)
+  const row = await env.DB.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first()
+  let count = Number(row?.value ?? 0)
   if (count >= 25) return
 
   for (const item of items.slice(0, 3)) {
@@ -112,7 +129,9 @@ async function autoIngest(items, env) {
     if ((item.stargazers_count ?? 0) < 5) continue
     if (await dispatch(item.full_name, env)) count++
   }
-  await env.CACHE.put(key, String(count), { expirationTtl: 2 * DAY / 1000 })
+  await env.DB.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+    .bind(key, String(count))
+    .run()
 }
 
 async function search(request, env) {
@@ -120,9 +139,11 @@ async function search(request, env) {
   const q = (url.searchParams.get('q') || '').trim()
   if (q.length < 2) return json({ items: [] }, 200, env)
 
-  const cacheKey = `s:${q.toLowerCase()}`
-  const cached = await env.CACHE.get(cacheKey, 'json')
-  if (cached) return json({ items: cached }, 200, env)
+  const cacheKey = q.toLowerCase()
+  const cached = searchCache.get(cacheKey)
+  if (cached && Date.now() - cached.at < 10 * 60_000) {
+    return json({ items: cached.items }, 200, env)
+  }
 
   const response = await github(
     `/search/repositories?q=${encodeURIComponent(`${q} in:name,description stars:>=5`)}&sort=stars&order=desc&per_page=6`,
@@ -133,7 +154,8 @@ async function search(request, env) {
   }
   const payload = await response.json()
   const items = payload.items ?? []
-  await env.CACHE.put(cacheKey, JSON.stringify(items), { expirationTtl: 600 })
+  searchCache.set(cacheKey, { at: Date.now(), items })
+  if (searchCache.size > 500) searchCache.delete(searchCache.keys().next().value)
   await autoIngest(items, env)
   return json({ items }, 200, env)
 }
@@ -159,6 +181,7 @@ async function repoInfo(request, env) {
 }
 
 async function suggest(request, env) {
+  if (!env.DB) return json({ error: 'queue not configured' }, 503, env)
   let body
   try {
     body = await request.json()
@@ -173,13 +196,15 @@ async function suggest(request, env) {
 }
 
 async function authLogin(request, env) {
-  if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+  if (!env.DB || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
     return json({ error: 'oauth not configured' }, 503, env)
   }
   const url = new URL(request.url)
   const redirect = safeRedirect(url.searchParams.get('redirect'), env)
   const state = randomId(18)
-  await env.CACHE.put(`state:${state}`, redirect, { expirationTtl: 600 })
+  await env.DB.prepare('INSERT OR REPLACE INTO states (state, redirect, created_at) VALUES (?, ?, ?)')
+    .bind(state, redirect, Date.now())
+    .run()
 
   const params = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
@@ -194,7 +219,13 @@ async function authCallback(request, env) {
   const url = new URL(request.url)
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state')
-  const redirect = state ? await env.CACHE.get(`state:${state}`) : null
+  const stateRow =
+    state && env.DB
+      ? await env.DB.prepare('SELECT redirect FROM states WHERE state = ? AND created_at > ?')
+          .bind(state, Date.now() - 600_000)
+          .first()
+      : null
+  const redirect = stateRow?.redirect ?? null
   const fallback = siteUrl(env)
 
   if (!code || !redirect) {
@@ -222,17 +253,12 @@ async function authCallback(request, env) {
   const user = await userResponse.json()
 
   const session = randomId(32)
-  const payload = {
-    token: tokens.access_token,
-    login: user.login,
-    name: user.name,
-    avatar: user.avatar_url,
-    createdAt: Date.now(),
-  }
-  await env.CACHE.put(`sess:${session}`, JSON.stringify(payload), {
-    expirationTtl: 30 * 86_400,
-  })
-  await env.CACHE.delete(`state:${state}`)
+  await env.DB.prepare(
+    'INSERT OR REPLACE INTO sessions (id, token, login, created_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(session, tokens.access_token, user.login, Date.now())
+    .run()
+  await env.DB.prepare('DELETE FROM states WHERE state = ?').bind(state).run()
   return Response.redirect(`${redirect}#session=${session}`, 302)
 }
 
@@ -262,7 +288,9 @@ async function authMe(request, env) {
 
 async function authLogout(request, env) {
   const session = await sessionFrom(request, env)
-  if (session) await env.CACHE.delete(`sess:${session.id}`)
+  if (session && env.DB) {
+    await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run()
+  }
   return json({ ok: true }, 200, env)
 }
 
@@ -329,7 +357,17 @@ export default {
     const url = new URL(request.url)
     try {
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json({ ok: true }, 200, env)
+        return json(
+          {
+            ok: true,
+            db: Boolean(env.DB),
+            oauth: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+            github: Boolean(env.GITHUB_TOKEN),
+            autoIngest: env.AUTO_INGEST === 'true',
+          },
+          200,
+          env,
+        )
       }
       if (request.method === 'GET' && url.pathname === '/search') {
         return await search(request, env)

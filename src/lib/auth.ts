@@ -1,11 +1,7 @@
 import type { GhRepo } from './github'
 import { mapRepo } from './github'
 
-const API = (
-  (import.meta.env.VITE_AUTH_API as string | undefined) ||
-  (import.meta.env.VITE_SEARCH_API as string | undefined) ||
-  ''
-).replace(/\/+$/, '')
+const API = ((import.meta.env.VITE_AUTH_API as string | undefined) || '').replace(/\/+$/, '')
 
 const SESSION_KEY = 'r3-session'
 
