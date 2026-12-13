@@ -25,7 +25,7 @@ const API = 'https://api.github.com'
 
 const SEARCH_DELAY = 2200 // 30 запросов в минуту
 const GRAPHQL_BATCH = Number(process.env.GRAPHQL_BATCH || 25)
-const GRAPHQL_CONCURRENCY = Number(process.env.GRAPHQL_CONCURRENCY || 6)
+const GRAPHQL_CONCURRENCY = Number(process.env.GRAPHQL_CONCURRENCY || 4)
 const DISCOVERY_TTL = 20 * 60 * 60 * 1000
 const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
 
@@ -113,13 +113,21 @@ const headers = {
 
 async function api(pathname, options = {}) {
   const url = pathname.startsWith('http') ? pathname : API + pathname
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     const response = await fetch(url, { ...options, headers: { ...headers, ...options.headers } })
     if (response.ok) return response
     if (response.status === 404) return null
     if (response.status === 403 || response.status === 429) {
+      const retryAfter = Number(response.headers.get('retry-after') || 0) * 1000
       const reset = Number(response.headers.get('x-ratelimit-reset') || 0) * 1000
-      const wait = Math.max(5_000, Math.min(reset - Date.now() + 2_000, 30 * 60_000))
+      const fallback = 10_000 * 2 ** attempt
+      const wait = Math.max(
+        10_000,
+        Math.min(
+          retryAfter || (reset > Date.now() ? reset - Date.now() + 2_000 : fallback),
+          30 * 60_000,
+        ),
+      )
       console.warn(`  GitHub API ${response.status}, ждём ${Math.round(wait / 1000)} с`)
       await sleep(wait)
       continue
@@ -396,7 +404,12 @@ async function enrichRepos(repos, stats) {
   async function worker() {
     while (cursor < batches.length) {
       const batch = batches[cursor++]
-      await enrichBatch(batch, stats)
+      try {
+        await enrichBatch(batch, stats)
+      } catch (error) {
+        stats.failed = (stats.failed ?? 0) + batch.length
+        console.warn(`  батч пропущен (${batch.length}): ${error.message}`)
+      }
       done += batch.length
       if (done % 500 < GRAPHQL_BATCH || done === repos.length) {
         process.stdout.write(`  обогащено ${done}/${repos.length}\n`)
@@ -721,8 +734,9 @@ async function main() {
   const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
   console.log(`В кэше: ${list.length - toEnrich.length}, к обогащению: ${toEnrich.length}`)
 
+  const stats = { enriched: 0, failed: 0 }
   if (toEnrich.length > 0) {
-    await enrichRepos(toEnrich, { enriched: 0 })
+    await enrichRepos(toEnrich, stats)
   }
 
   const freshCache = await loadNodes()
@@ -757,6 +771,7 @@ async function main() {
       `  репозиториев в выдаче: ${list.length}`,
       `  приложений: ${total}`,
       `  проверено запросами: ${toEnrich.length}`,
+      `  пропущено из-за ошибок: ${stats.failed ?? 0}`,
     ].join('\n'),
   )
 }
