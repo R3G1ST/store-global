@@ -1,0 +1,29 @@
+{
+  "name": "R3 Index — приложения с открытым кодом",
+  "short_name": "R3 Index",
+  "description": "Индекс приложений из публичных репозиториев GitHub",
+  "lang": "ru",
+  "start_url": "/store-global/",
+  "scope": "/store-global/",
+  "display": "standalone",
+  "background_color": "#08080c",
+  "theme_color": "#08080c",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

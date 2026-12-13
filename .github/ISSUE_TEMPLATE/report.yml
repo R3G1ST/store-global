@@ -1,0 +1,30 @@
+name: Пожаловаться на приложение
+description: Некорректная карточка, вредоносный файл или нарушение лицензии
+title: "Report: "
+labels: ["report"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Репозиторий
+      placeholder: owner/repo
+    validations:
+      required: true
+  - type: dropdown
+    id: reason
+    attributes:
+      label: Причина
+      options:
+        - Вредоносный файл
+        - Не приложение / неверная карточка
+        - Нарушение лицензии
+        - Другое
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Подробности
+      placeholder: Ссылка на карточку и что не так
+    validations:
+      required: true

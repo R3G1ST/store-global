@@ -1,0 +1,19 @@
+{
+  "name": "R3 Index",
+  "tagline": "Индекс приложений с открытым исходным кодом",
+  "owner": "R3G1ST",
+  "repo": "R3G1ST/store-global",
+  "siteUrl": "https://r3g1st.github.io/store-global",
+  "starsMin": 10,
+  "maxApps": 30000,
+  "topics": [
+    "desktop-app",
+    "macos-app",
+    "windows-app",
+    "linux-app",
+    "android-app",
+    "ios-app",
+    "electron",
+    "tauri"
+  ]
+}

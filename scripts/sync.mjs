@@ -1,0 +1,712 @@
+#!/usr/bin/env node
+/**
+ * R3 Index — сборка каталога приложений из публичных релизов GitHub.
+ *
+ *   поиск репозиториев по topics (с нарезкой по звёздам)
+ *   → обогащение через GraphQL (релиз, ассеты, лицензия)
+ *   → фильтр «это приложение» по расширениям файлов
+ *   → public/data/index.json + public/data/app/<slug>.json + data/feed.xml
+ *
+ * Запуск: CATALOG_TOKEN=... node scripts/sync.mjs
+ * Без токена используется GITHUB_TOKEN / GH_TOKEN / `gh auth token`.
+ */
+import { mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
+import { execSync } from 'node:child_process'
+import path from 'node:path'
+
+const ROOT = process.cwd()
+const CONFIG = JSON.parse(await readFile(path.join(ROOT, 'catalog.config.json'), 'utf8'))
+const OUT_DIR = path.join(ROOT, 'public/data')
+const APP_DIR = path.join(OUT_DIR, 'app')
+const STATE_DIR = path.join(ROOT, '.cache')
+const STATE_FILE = path.join(STATE_DIR, 'state.json')
+const API = 'https://api.github.com'
+
+const SEARCH_DELAY = 2200 // 30 запросов в минуту
+const GRAPHQL_DELAY = 900
+const GRAPHQL_BATCH = Number(process.env.GRAPHQL_BATCH || 25)
+const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
+
+const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
+  .split(',')
+  .map((topic) => topic.trim())
+  .filter(Boolean)
+const STARS_MIN = Number(process.env.STARS_MIN ?? CONFIG.starsMin ?? 0)
+
+const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
+
+const EXT_PLATFORM = {
+  dmg: 'macos',
+  pkg: 'macos',
+  mpkg: 'macos',
+  exe: 'windows',
+  msi: 'windows',
+  msix: 'windows',
+  appimage: 'linux',
+  deb: 'linux',
+  rpm: 'linux',
+  flatpak: 'linux',
+  snap: 'linux',
+  apk: 'android',
+  aab: 'android',
+  ipa: 'ios',
+}
+
+const ARCHIVE_EXT = /\.(zip|7z|tar|tgz|tar\.gz|tar\.xz|tar\.bz2)$/i
+const IGNORED_EXT = /\.(sha256|sha256sum|sha512|md5|sig|asc|txt|json|yml|yaml|toml|xml|blockmap|html)$/i
+
+const CATEGORY_RULES = [
+  ['streaming', ['streaming', 'iptv', 'media-server', 'plex', 'jellyfin', 'stremio', 'video-streaming']],
+  ['security', ['security', 'vpn', 'proxy', 'privacy', 'password', 'password-manager', 'encryption', 'firewall', 'adblock', '2fa', 'pentest']],
+  ['communication', ['communication', 'chat', 'messaging', 'email', 'mail', 'matrix', 'discord', 'telegram', 'slack', 'signal', 'irc', 'voip']],
+  ['productivity', ['productivity', 'notes', 'note-taking', 'todo', 'task', 'calendar', 'office', 'markdown', 'wiki', 'project-management', 'time-tracking']],
+  ['media', ['media', 'video', 'audio', 'music', 'player', 'video-player', 'music-player', 'movies', 'podcast', 'photo', 'image', 'gallery', 'camera']],
+  ['utilities', ['utilities', 'utility', 'system', 'cleaner', 'monitor', 'file-manager', 'backup', 'sync', 'screenshot', 'clipboard', 'launcher']],
+  ['tools', ['tools', 'tool', 'cli', 'developer-tools', 'devtools', 'terminal', 'editor', 'ide', 'git', 'automation', 'llm', 'ai', 'machine-learning', 'inference', 'agent', 'mcp']],
+]
+
+const CATEGORY_HINTS = [
+  ['security', /\b(vpn|proxy|password manager|firewall|encrypt)/i],
+  ['streaming', /\b(iptv|media server|streaming server|plex|jellyfin)/i],
+  ['communication', /\b(messenger|chat client|e-?mail client)/i],
+  ['productivity', /\b(note[- ]taking|to-?do|task manager|calendar)/i],
+  ['media', /\b(video|audio|music|media|movie) (player|editor|converter)/i],
+]
+
+// ---------------------------------------------------------------- utilities
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function token() {
+  for (const key of ['CATALOG_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN']) {
+    if (process.env[key]) return process.env[key].trim()
+  }
+  try {
+    return execSync('gh auth token', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return ''
+  }
+}
+
+const TOKEN = token()
+if (!TOKEN) {
+  console.error('Нет GitHub-токена. Задай CATALOG_TOKEN или GITHUB_TOKEN.')
+  process.exit(1)
+}
+
+const headers = {
+  accept: 'application/vnd.github+json',
+  'user-agent': 'r3-index-sync',
+  'x-github-api-version': '2022-11-28',
+  authorization: `Bearer ${TOKEN}`,
+}
+
+async function api(pathname, options = {}) {
+  const url = pathname.startsWith('http') ? pathname : API + pathname
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const response = await fetch(url, { ...options, headers: { ...headers, ...options.headers } })
+    if (response.ok) return response
+    if (response.status === 404) return null
+    if (response.status === 403 || response.status === 429) {
+      const reset = Number(response.headers.get('x-ratelimit-reset') || 0) * 1000
+      const wait = Math.max(5_000, Math.min(reset - Date.now() + 2_000, 30 * 60_000))
+      console.warn(`  GitHub API ${response.status}, ждём ${Math.round(wait / 1000)} с`)
+      await sleep(wait)
+      continue
+    }
+    if (response.status >= 500 && attempt < 3) {
+      const wait = 3_000 * (attempt + 1)
+      console.warn(`  GitHub API ${response.status}, повтор через ${wait / 1000} с`)
+      await sleep(wait)
+      continue
+    }
+    const body = await response.text().catch(() => '')
+    throw new Error(`GitHub API ${response.status} ${pathname}: ${body.slice(0, 300)}`)
+  }
+  throw new Error(`GitHub API не ответил: ${pathname}`)
+}
+
+async function apiJson(pathname) {
+  const response = await api(pathname)
+  if (!response) return null
+  return response.json()
+}
+
+// ------------------------------------------------------------------ search
+
+let lastSearch = 0
+
+async function search(query, page = 1) {
+  const sinceLast = Date.now() - lastSearch
+  if (sinceLast < SEARCH_DELAY) await sleep(SEARCH_DELAY - sinceLast)
+  lastSearch = Date.now()
+
+  const params = new URLSearchParams({
+    q: query,
+    per_page: '100',
+    page: String(page),
+    sort: 'updated',
+    order: 'desc',
+  })
+  const data = await apiJson(`/search/repositories?${params}`)
+  if (!data) return { total: 0, items: [] }
+  return { total: data.total_count ?? 0, items: data.items ?? [] }
+}
+
+async function searchCount(query) {
+  const sinceLast = Date.now() - lastSearch
+  if (sinceLast < SEARCH_DELAY) await sleep(SEARCH_DELAY - sinceLast)
+  lastSearch = Date.now()
+
+  const params = new URLSearchParams({ q: query, per_page: '1' })
+  const data = await apiJson(`/search/repositories?${params}`)
+  return data?.total_count ?? 0
+}
+
+function starsQuery(topic, lo, hi) {
+  const stars = hi === null ? `stars:>=${lo}` : lo === hi ? `stars:${lo}` : `stars:${lo}..${hi}`
+  return `topic:${topic} ${stars} fork:false archived:false mirror:false`
+}
+
+function splitStars(lo, hi) {
+  if (hi === null) {
+    const mid = Math.max(lo + 1, Math.ceil(lo * 3))
+    return [
+      [lo, mid],
+      [mid + 1, null],
+    ]
+  }
+  if (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    return [
+      [lo, mid],
+      [mid + 1, hi],
+    ]
+  }
+  return null
+}
+
+async function collectRange(topic, lo, hi, found, stats) {
+  const query = starsQuery(topic, lo, hi)
+  const total = await searchCount(query)
+  if (total === 0) return
+
+  if (total > MAX_SEARCH_PAGES * 100) {
+    const parts = splitStars(lo, hi)
+    if (!parts) {
+      stats.truncated.push({ query, total })
+      console.warn(`  ! ${query}: ${total} результатов, срез не делится — берём 1000`)
+      await collectPages(query, total, found, stats)
+      return
+    }
+    for (const [a, b] of parts) await collectRange(topic, a, b, found, stats)
+    return
+  }
+
+  await collectPages(query, total, found, stats)
+}
+
+async function collectPages(query, total, found, stats) {
+  const pages = Math.min(MAX_SEARCH_PAGES, Math.ceil(total / 100))
+  for (let page = 1; page <= pages; page++) {
+    const { items } = await search(query, page)
+    for (const repo of items) {
+      if (!repo || repo.archived || repo.fork) continue
+      if (!found.has(repo.full_name)) {
+        found.set(repo.full_name, repo)
+        stats.discovered++
+      }
+    }
+    if (items.length < 100) break
+  }
+}
+
+async function discover() {
+  const stats = { discovered: 0, truncated: [] }
+  const found = new Map()
+  const base = Math.max(0, Number(STARS_MIN) || 0)
+
+  for (const topic of TOPICS) {
+    const started = Date.now()
+    const before = found.size
+    await collectRange(topic, base, null, found, stats)
+    console.log(
+      `  topic:${topic} — добавлено ${found.size - before}, всего ${found.size} (${Math.round(
+        (Date.now() - started) / 1000,
+      )} с)`,
+    )
+  }
+
+  return { repos: [...found.values()], stats }
+}
+
+// --------------------------------------------------------------- enrichment
+
+const GRAPHQL_QUERY = `
+query($ids: [ID!]!) {
+  rateLimit { limit remaining resetAt }
+  nodes(ids: $ids) {
+    ... on Repository {
+      nameWithOwner
+      url
+      description
+      homepageUrl
+      stargazerCount
+      isArchived
+      licenseInfo { spdxId }
+      repositoryTopics(first: 8) { nodes { topic { name } } }
+      latestRelease {
+        tagName
+        publishedAt
+        isPrerelease
+        url
+        description
+        releaseAssets(first: 15) {
+          nodes { name size downloadCount }
+        }
+      }
+      releases(last: 3) {
+        nodes { tagName publishedAt isPrerelease url }
+      }
+    }
+  }
+}`
+
+function chunks(list, size) {
+  const out = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
+
+async function enrichRepos(repos, stats) {
+  const enriched = new Map()
+  const batches = chunks(repos, GRAPHQL_BATCH)
+
+  for (let index = 0; index < batches.length; index++) {
+    const batch = batches[index]
+    const response = await api('/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        query: GRAPHQL_QUERY,
+        variables: { ids: batch.map((repo) => repo.node_id) },
+      }),
+    })
+    const payload = await response.json()
+    if (payload.errors?.length) {
+      const fatal = payload.errors.filter((error) => error.type !== 'NOT_FOUND')
+      if (fatal.length) throw new Error(`GraphQL: ${JSON.stringify(fatal).slice(0, 400)}`)
+    }
+
+    const nodes = payload.data?.nodes ?? []
+    nodes.forEach((node, i) => {
+      if (node && !node.isArchived) enriched.set(batch[i].full_name, node)
+    })
+
+    const remaining = payload.data?.rateLimit?.remaining ?? 5000
+    if (remaining < 500) {
+      const resetAt = Date.parse(payload.data?.rateLimit?.resetAt ?? '')
+      const wait = Number.isFinite(resetAt)
+        ? Math.max(10_000, Math.min(resetAt - Date.now() + 5_000, 60 * 60_000))
+        : 60 * 60_000
+      console.warn(`  GraphQL: осталось ${remaining} очков, ждём ${Math.round(wait / 60_000)} мин`)
+      await sleep(wait)
+    }
+
+    stats.enriched += batch.length
+    if ((index + 1) % 10 === 0 || index === batches.length - 1) {
+      process.stdout.write(`  обогащено ${stats.enriched}/${repos.length}\r`)
+    }
+    await sleep(GRAPHQL_DELAY)
+  }
+  process.stdout.write('\n')
+
+  return enriched
+}
+
+// ------------------------------------------------------------- entry builder
+
+function cleanText(value) {
+  return String(value ?? '')
+    .replace(/\r/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_`>#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function cleanNotes(value) {
+  return String(value ?? '')
+    .replace(/\r/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function truncate(text, max) {
+  const value = String(text ?? '').trim()
+  if (value.length <= max) return value
+  const cut = value.slice(0, max)
+  const space = cut.lastIndexOf(' ')
+  return `${space > max * 0.6 ? cut.slice(0, space) : cut}`.trimEnd() + '…'
+}
+
+function prettyName(repository) {
+  const base = repository.replace(/\.git$/i, '')
+  const spaced = base
+    .replace(/[-_.]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const capitalized = spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  if (/[A-Z]/.test(base)) return capitalized
+  return spaced.replace(/(^|\s)(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase())
+}
+
+function makeSlug(fullName) {
+  return fullName
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+}
+
+function assetExtension(name) {
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.tar.gz')) return 'tar.gz'
+  if (lower.endsWith('.tar.xz')) return 'tar.xz'
+  if (lower.endsWith('.tar.bz2')) return 'tar.bz2'
+  if (lower.endsWith('.appimage')) return 'appimage'
+  const dot = lower.lastIndexOf('.')
+  return dot >= 0 ? lower.slice(dot + 1) : ''
+}
+
+function detectArch(name) {
+  const lower = name.toLowerCase()
+  if (/(arm64|aarch64|apple[._-]?silicon)/.test(lower)) return 'arm64'
+  if (/(x64|x86[_-]64|amd64)/.test(lower)) return 'x64'
+  if (/(x86|i386|ia32|32[_-]?bit)/.test(lower)) return 'x86'
+  if (/universal/.test(lower)) return 'universal'
+  return null
+}
+
+function platformForAsset(name, topics) {
+  const ext = assetExtension(name)
+  if (!ext) return null
+  if (IGNORED_EXT.test(name)) return null
+
+  if (ext in EXT_PLATFORM) {
+    const platform = EXT_PLATFORM[ext]
+    if (platform === 'android' && topics.some((t) => /android[-_]?tv|google[-_]?tv|^tv$/.test(t))) {
+      return 'androidtv'
+    }
+    return platform
+  }
+
+  if (ARCHIVE_EXT.test(name)) {
+    const lower = name.toLowerCase()
+    if (/(mac|macos|osx|darwin)/.test(lower)) return 'macos'
+    if (/(win|windows)/.test(lower)) return 'windows'
+    if (/linux/.test(lower)) return 'linux'
+    if (/android/.test(lower)) return 'android'
+    if (/ios|iphone|ipad/.test(lower)) return 'ios'
+  }
+
+  return null
+}
+
+function categoryFor(topics, description) {
+  const set = new Set(topics.map((topic) => topic.toLowerCase()))
+  for (const [category, keys] of CATEGORY_RULES) {
+    if (keys.some((key) => set.has(key))) return category
+  }
+  const text = `${description ?? ''}`
+  for (const [category, pattern] of CATEGORY_HINTS) {
+    if (pattern.test(text)) return category
+  }
+  return 'apps'
+}
+
+function buildAssets(node, topics) {
+  const release = node.latestRelease
+  if (!release || release.isPrerelease) return null
+
+  const assets = {}
+  for (const asset of release.releaseAssets?.nodes ?? []) {
+    if (!asset?.name || !asset.size) continue
+    const platform = platformForAsset(asset.name, topics)
+    if (!platform) continue
+    if (!assets[platform]) assets[platform] = []
+    assets[platform].push({
+      name: asset.name,
+      url: `${node.url}/releases/download/${release.tagName}/${encodeURIComponent(asset.name)}`,
+      size: asset.size,
+      downloads: asset.downloadCount ?? 0,
+      ext: assetExtension(asset.name),
+      arch: detectArch(asset.name),
+    })
+  }
+
+  const platforms = PLATFORM_ORDER.filter((platform) => assets[platform]?.length)
+  if (platforms.length === 0) return null
+
+  const files = platforms.reduce((sum, platform) => sum + assets[platform].length, 0)
+  const downloads = platforms.reduce(
+    (sum, platform) => sum + assets[platform].reduce((n, asset) => n + asset.downloads, 0),
+    0,
+  )
+
+  return { assets, platforms, files, downloads, release }
+}
+
+function buildEntry(node, repo, previous) {
+  const fullName = node.nameWithOwner
+  const topics = (node.repositoryTopics?.nodes ?? []).map(({ topic }) => topic.name).filter(Boolean)
+  const assetsInfo = buildAssets(node, topics)
+  if (!assetsInfo) return null
+
+  const { assets, platforms, files, downloads, release } = assetsInfo
+  const description = cleanText(node.description)
+  const tagline = truncate(description, 160)
+  const version = String(release.tagName ?? '').replace(/^[vV]/, '') || '—'
+  const slug = makeSlug(fullName)
+
+  const history = [...(node.releases?.nodes ?? [])]
+    .reverse()
+    .map((item) => ({
+      version: String(item.tagName ?? '').replace(/^[vV]/, '') || '—',
+      tag: item.tagName ?? '',
+      publishedAt: item.publishedAt,
+      url: item.url,
+      prerelease: Boolean(item.isPrerelease),
+    }))
+
+  return {
+    slug,
+    repo: fullName,
+    name: prettyName(fullName.split('/')[1] ?? fullName),
+    tagline: tagline || description || fullName,
+    category: categoryFor(topics, description),
+    icon: previous?.icon ?? null,
+    topics,
+    homepage: node.homepageUrl || null,
+    license:
+      node.licenseInfo?.spdxId && node.licenseInfo.spdxId !== 'NOASSERTION'
+        ? node.licenseInfo.spdxId
+        : null,
+    stars: node.stargazerCount ?? repo?.stargazers_count ?? 0,
+    version,
+    tag: release.tagName ?? '',
+    prerelease: Boolean(release.isPrerelease),
+    publishedAt: release.publishedAt,
+    pushedAt: repo?.pushed_at ?? release.publishedAt,
+    downloads,
+    files,
+    platforms,
+    repoUrl: `https://github.com/${fullName}`,
+    releasesUrl: `https://github.com/${fullName}/releases`,
+    description,
+    screenshots: previous?.screenshots ?? [],
+    notes: truncate(cleanNotes(release.description ?? ''), 4000),
+    assets,
+    history,
+  }
+}
+
+// ------------------------------------------------------------------- output
+
+function slim(entry) {
+  const {
+    description,
+    screenshots,
+    notes,
+    assets,
+    history,
+    ...rest
+  } = entry
+  return rest
+}
+
+function rss(items) {
+  const esc = (value) =>
+    String(value ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;')
+
+  const site = CONFIG.siteUrl.replace(/\/+$/, '')
+  const rows = items
+    .slice(0, 100)
+    .map((app) => {
+      const link = `${site}/app/${app.slug}/`
+      return `    <item>
+      <title>${esc(app.name)} — v${esc(app.version)}</title>
+      <link>${esc(link)}</link>
+      <guid>${esc(link)}</guid>
+      <pubDate>${new Date(app.publishedAt).toUTCString()}</pubDate>
+      <category>${esc(app.category)}</category>
+      <description>${esc(app.tagline)}</description>
+    </item>`
+    })
+    .join('\n')
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>${esc(CONFIG.name)} — новые приложения</title>
+    <link>${esc(site)}/</link>
+    <description>${esc(CONFIG.tagline)}</description>
+    <language>ru</language>
+${rows}
+  </channel>
+</rss>
+`
+}
+
+async function writeOutput(fresh, reused, generatedAt, stats) {
+  await mkdir(APP_DIR, { recursive: true })
+
+  const all = [...fresh.map(slim), ...reused.map(({ old }) => old)].sort(
+    (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
+  )
+  const capped = all.slice(0, Math.max(1, Number(CONFIG.maxApps) || 30000))
+  const index = {
+    generatedAt,
+    owner: CONFIG.owner,
+    total: capped.length,
+    apps: capped,
+  }
+
+  const existing = new Set(await readdir(APP_DIR))
+  const keep = new Set(capped.map((entry) => `${entry.slug}.json`))
+
+  for (const entry of fresh) {
+    const filename = `${entry.slug}.json`
+    if (!keep.has(filename)) continue
+    await writeFile(path.join(APP_DIR, filename), JSON.stringify(entry))
+  }
+
+  for (const filename of existing) {
+    if (!keep.has(filename)) await rm(path.join(APP_DIR, filename), { force: true })
+  }
+
+  await writeFile(path.join(OUT_DIR, 'index.json'), JSON.stringify(index))
+  await writeFile(path.join(OUT_DIR, 'feed.xml'), rss(capped))
+
+  stats.total = capped.length
+}
+
+// --------------------------------------------------------------------- main
+
+async function main() {
+  const started = Date.now()
+  await mkdir(STATE_DIR, { recursive: true })
+
+  let state = { rejected: {}, lastRun: null }
+  try {
+    state = { ...state, ...JSON.parse(await readFile(STATE_FILE, 'utf8')) }
+  } catch {
+    /* первый запуск */
+  }
+
+  let previous = new Map()
+  try {
+    const old = JSON.parse(await readFile(path.join(OUT_DIR, 'index.json'), 'utf8'))
+    previous = new Map((old.apps ?? []).map((app) => [app.slug, app]))
+  } catch {
+    /* каталога ещё нет */
+  }
+
+  const existingFiles = new Set(await readdir(APP_DIR).catch(() => []))
+
+  console.log('Поиск репозиториев…')
+  const { repos, stats: searchStats } = await discover()
+  console.log(`Найдено репозиториев: ${repos.length}`)
+
+  const toEnrich = []
+  const reused = []
+  for (const repo of repos) {
+    const slug = makeSlug(repo.full_name)
+    const old = previous.get(slug)
+    if (old && old.pushedAt === repo.pushed_at && existingFiles.has(`${slug}.json`)) {
+      reused.push({ slug, old })
+      continue
+    }
+    if (state.rejected?.[repo.full_name] === repo.pushed_at) continue
+    toEnrich.push(repo)
+  }
+  console.log(`Без изменений: ${reused.length}, к обогащению: ${toEnrich.length}`)
+
+  const enrichStats = { enriched: 0 }
+  const enriched = await enrichRepos(toEnrich, enrichStats)
+
+  const fresh = []
+  const reusedKept = []
+  const rejected = { ...(state.rejected ?? {}) }
+  const discoveredNames = new Set(repos.map((repo) => repo.full_name))
+  const seenSlugs = new Set()
+
+  // Переиспользованные приложения не трогаем, но удаляем те, что пропали из выдачи.
+  for (const { slug, old } of reused) {
+    if (!discoveredNames.has(old.repo)) continue
+    reusedKept.push({ slug, old })
+    seenSlugs.add(slug)
+  }
+
+  for (const repo of toEnrich) {
+    const node = enriched.get(repo.full_name)
+    const previousEntry = previous.get(makeSlug(repo.full_name))
+    if (!node) {
+      rejected[repo.full_name] = repo.pushed_at
+      continue
+    }
+    const entry = buildEntry(node, repo, previousEntry)
+    if (!entry) {
+      rejected[repo.full_name] = repo.pushed_at
+      continue
+    }
+    delete rejected[repo.full_name]
+    if (!seenSlugs.has(entry.slug)) {
+      fresh.push(entry)
+      seenSlugs.add(entry.slug)
+    }
+  }
+
+  for (const [name, pushedAt] of Object.entries(rejected)) {
+    if (!discoveredNames.has(name)) delete rejected[name]
+    else if (pushedAt == null) delete rejected[name]
+  }
+
+  const generatedAt = new Date().toISOString()
+
+  await writeOutput(fresh, reusedKept, generatedAt, searchStats)
+  await writeFile(
+    STATE_FILE,
+    JSON.stringify({ rejected, lastRun: generatedAt, discovered: repos.length }, null, 0),
+  )
+
+  const accepted = reusedKept.length + fresh.length
+  console.log(
+    [
+      '',
+      `Готово за ${Math.round((Date.now() - started) / 60_000)} мин`,
+      `  найдено репозиториев: ${repos.length}`,
+      `  из них приложений: ${accepted}`,
+      `  отклонено (нет релиза с файлами): ${Object.keys(rejected).length}`,
+      `  переиспользовано без запросов: ${reused.length}`,
+      searchStats.truncated.length ? `  срезов без деления: ${searchStats.truncated.length}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  )
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

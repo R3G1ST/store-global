@@ -1,0 +1,31 @@
+{
+  "name": "r3-index",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "R3 Index — индекс приложений с открытым исходным кодом из GitHub",
+  "scripts": {
+    "dev": "vite",
+    "sync": "node scripts/sync.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/postbuild.mjs",
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke.mjs",
+    "check-links": "node scripts/check-links.mjs"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.1",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "sharp": "^0.35.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,66 @@
+name: Index
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Раз в сутки, ночью
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Restore catalog cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            public/data
+            .cache
+          key: index-data-${{ github.run_id }}
+          restore-keys: |
+            index-data-
+
+      - run: npm ci
+
+      - name: Sync catalog from GitHub releases
+        run: node scripts/sync.mjs
+        env:
+          # Личный токен даёт 5000 запросов/час и 30 search/мин.
+          # Без него используется штатный GITHUB_TOKEN (1000/час) — обычно хватает.
+          CATALOG_TOKEN: ${{ secrets.CATALOG_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Build site
+        run: npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
