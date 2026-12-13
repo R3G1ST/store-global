@@ -124,3 +124,5 @@ src/components/          каталог, карточка, страница пр
 src/lib/                 i18n, платформы, форматирование, избранное
 catalog.config.json      topics, порог звёзд, лимиты
 ```
+
+<!-- deploy retry -->
