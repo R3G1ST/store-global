@@ -1673,3 +1673,57 @@ html[data-theme='light'] .prose a {
 .warn {
   color: #f5a623;
 }
+
+.mini-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.mini {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.mini:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.mini .tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  font-size: 13px;
+  flex: none;
+}
+
+.mini-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mini-name {
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

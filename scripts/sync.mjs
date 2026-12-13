@@ -10,14 +10,17 @@
  * Запуск: CATALOG_TOKEN=... node scripts/sync.mjs
  * Без токена используется GITHUB_TOKEN / GH_TOKEN / `gh auth token`.
  */
-import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, rm, appendFile, access } from 'node:fs/promises'
 import { execSync } from 'node:child_process'
 import path from 'node:path'
+import sharp from 'sharp'
 
 const ROOT = process.cwd()
 const CONFIG = JSON.parse(await readFile(path.join(ROOT, 'catalog.config.json'), 'utf8'))
 const OUT_DIR = path.join(ROOT, 'public/data')
 const APP_DIR = path.join(OUT_DIR, 'app')
+const ICON_DIR = path.join(OUT_DIR, 'icons')
+const BLOCKLIST_FILE = path.join(ROOT, 'blocklist.json')
 const STATE_DIR = path.join(ROOT, '.cache')
 const DISCOVERY_FILE = path.join(STATE_DIR, 'discovered.json')
 const NODES_FILE = path.join(STATE_DIR, 'nodes.jsonl')
@@ -27,6 +30,8 @@ const SEARCH_DELAY = 2200 // 30 запросов в минуту
 const GRAPHQL_BATCH = Number(process.env.GRAPHQL_BATCH || 25)
 const GRAPHQL_CONCURRENCY = Number(process.env.GRAPHQL_CONCURRENCY || 4)
 const DISCOVERY_TTL = 6 * 60 * 60 * 1000
+const ICON_STARS_MIN = Number(process.env.ICON_STARS_MIN || 300)
+const ICON_CONCURRENCY = 6
 const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
 
 const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
@@ -731,6 +736,90 @@ ${rows}
 `
 }
 
+const ownerIcons = new Map()
+
+async function ensureOwnerIcon(owner) {
+  if (ownerIcons.has(owner)) return ownerIcons.get(owner)
+
+  const filename = `owner-${makeSlug(owner)}.webp`
+  const file = path.join(ICON_DIR, filename)
+  const rel = `data/icons/${filename}`
+
+  try {
+    await access(file)
+    ownerIcons.set(owner, rel)
+    return rel
+  } catch {
+    /* скачаем */
+  }
+
+  try {
+    const response = await fetch(`https://github.com/${owner}.png?size=192`, {
+      redirect: 'follow',
+      headers: { 'user-agent': 'r3-index-sync' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const webp = await sharp(buffer)
+      .resize(96, 96, { fit: 'cover' })
+      .webp({ quality: 82 })
+      .toBuffer()
+    await mkdir(ICON_DIR, { recursive: true })
+    await writeFile(file, webp)
+    ownerIcons.set(owner, rel)
+    return rel
+  } catch (error) {
+    ownerIcons.set(owner, null)
+    return null
+  }
+}
+
+async function applyIcons(entries) {
+  const owners = new Set()
+  for (const entry of entries) {
+    if (entry.stars >= ICON_STARS_MIN) owners.add(entry.repo.split('/')[0])
+  }
+
+  const list = [...owners]
+  let cursor = 0
+  let failed = 0
+
+  async function worker() {
+    while (cursor < list.length) {
+      const owner = list[cursor++]
+      const icon = await ensureOwnerIcon(owner)
+      if (!icon) failed++
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(ICON_CONCURRENCY, list.length) }, () => worker()))
+
+  for (const entry of entries) {
+    const icon = entry.stars >= ICON_STARS_MIN
+      ? ownerIcons.get(entry.repo.split('/')[0]) ?? null
+      : null
+    entry.icon = icon
+  }
+
+  return { total: list.length, failed }
+}
+
+async function cleanupIcons(entries) {
+  try {
+    const keep = new Set(
+      entries
+        .filter((entry) => entry.icon)
+        .map((entry) => path.basename(entry.icon)),
+    )
+    for (const filename of await readdir(ICON_DIR)) {
+      if (!keep.has(filename)) await rm(path.join(ICON_DIR, filename), { force: true })
+    }
+  } catch {
+    /* папки ещё нет */
+  }
+}
+
 function dedupeKey(repo) {
   const [owner, name] = String(repo).toLowerCase().split('/')
   return `${owner}/${String(name ?? '').replace(
@@ -792,11 +881,19 @@ async function main() {
   const started = Date.now()
   await mkdir(STATE_DIR, { recursive: true })
 
+  let blocked = new Set()
+  try {
+    const blocklist = JSON.parse(await readFile(BLOCKLIST_FILE, 'utf8'))
+    blocked = new Set((blocklist.repos ?? []).map((repo) => String(repo).toLowerCase()))
+  } catch {
+    /* блоклиста нет */
+  }
+
   console.log('Поиск репозиториев…')
   const { repos } = await discover()
   const unique = new Map(repos.map((repo) => [repo.full_name, repo]))
-  const list = [...unique.values()]
-  console.log(`Найдено репозиториев: ${list.length}`)
+  const list = [...unique.values()].filter((repo) => !blocked.has(repo.full_name.toLowerCase()))
+  console.log(`Найдено репозиториев: ${list.length}${blocked.size ? ` (заблокировано: ${blocked.size})` : ''}`)
 
   const cache = await loadNodes()
   const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
@@ -821,8 +918,10 @@ async function main() {
   }
 
   const uniqueEntries = dedupeEntries(entries)
+  const iconStats = await applyIcons(uniqueEntries)
   const generatedAt = new Date().toISOString()
   const total = await writeOutput(uniqueEntries, generatedAt)
+  await cleanupIcons(uniqueEntries)
 
   // Компактим кэш: оставляем только репозитории текущей выдачи.
   const compact = list
@@ -840,6 +939,7 @@ async function main() {
       `  репозиториев в выдаче: ${list.length}`,
       `  приложений: ${total}`,
       `  дублей объединено: ${entries.length - uniqueEntries.length}`,
+      `  иконок: ${iconStats.total - iconStats.failed}/${iconStats.total}`,
       `  проверено запросами: ${toEnrich.length}`,
       `  пропущено из-за ошибок: ${stats.failed ?? 0}`,
     ].join('\n'),

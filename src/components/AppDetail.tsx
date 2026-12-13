@@ -131,6 +131,11 @@ export function AppDetail({ apps }: Props) {
   const canonical = `${window.location.origin}${import.meta.env.BASE_URL}app/${app.slug}/`
   const shareTitle = app.name
   const shareText = app.tagline
+  const owner = app.repo.split('/')[0]
+  const siblings = apps
+    .filter((item) => item.repo.split('/')[0] === owner && item.slug !== app.slug)
+    .sort((a, b) => b.stars - a.stars)
+    .slice(0, 6)
   const reportUrl = `${SITE_REPO}/issues/new?title=${encodeURIComponent(
     `Report: ${app.repo}`,
   )}&body=${encodeURIComponent(`Repository: ${app.repoUrl}\nReason: `)}`
@@ -411,6 +416,23 @@ export function AppDetail({ apps }: Props) {
                 {notesOpen ? t('app.collapse') : t('app.expand')}
               </button>
             )}
+          </section>
+        )}
+
+        {siblings.length > 0 && (
+          <section className="detail-section">
+            <h2>{t('app.moreFrom', { owner })}</h2>
+            <div className="mini-grid">
+              {siblings.map((item) => (
+                <Link className="mini" key={item.slug} to={`/app/${item.slug}`}>
+                  <AppIcon app={item} />
+                  <span className="mini-body">
+                    <span className="mini-name">{item.name}</span>
+                    <span className="mini-desc">{item.tagline}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
           </section>
         )}
 

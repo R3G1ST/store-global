@@ -52,6 +52,7 @@ export function Catalog({ apps, loading, error }: Props) {
   const sortParam = params.get('sort') as SortKey | null
   const sort: SortKey = sortParam && SORT_KEYS.includes(sortParam) ? sortParam : 'updated'
   const favOnly = params.get('fav') === '1'
+  const licensed = params.get('lic') === '1'
 
   const availablePlatforms = useMemo(() => {
     const set = new Set<PlatformId>()
@@ -150,6 +151,7 @@ export function Catalog({ apps, loading, error }: Props) {
     const needle = query.trim().toLowerCase()
     const filtered = apps.filter((app) => {
       if (favOnly && !isFavorite(app.slug)) return false
+      if (licensed && !app.license) return false
       if (platform !== 'all' && !app.platforms.includes(platform)) return false
       if (category !== 'all' && app.category !== category) return false
       if (!needle) return true
@@ -169,7 +171,7 @@ export function Catalog({ apps, loading, error }: Props) {
       if (sort === 'stars') return b.stars - a.stars
       return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
     })
-  }, [apps, platform, category, favOnly, query, sort, lang, favorites])
+  }, [apps, platform, category, favOnly, licensed, query, sort, lang, favorites])
 
   if (loading) {
     return (
@@ -250,6 +252,7 @@ export function Catalog({ apps, loading, error }: Props) {
             onClick={() => {
               setParam('platform', null)
               setParam('fav', null)
+              setParam('lic', null)
             }}
           >
             {t('filter.all')}
@@ -265,6 +268,14 @@ export function Catalog({ apps, loading, error }: Props) {
               {PLATFORM_META[p].label}
             </button>
           ))}
+          <button
+            type="button"
+            className={`chip ${licensed ? 'on' : ''}`}
+            onClick={() => setParam('lic', licensed ? null : '1')}
+            aria-pressed={licensed}
+          >
+            {t('filter.licensed')}
+          </button>
           <button
             type="button"
             className={`chip fav-chip ${favOnly ? 'on' : ''}`}

@@ -28,6 +28,7 @@ const ru: Dict = {
   'sort.name': 'По алфавиту',
   'filter.all': 'Все приложения',
   'filter.favorites': 'Избранное',
+  'filter.licensed': 'С лицензией',
   'filter.allCategories': 'Все категории',
   'badge.new': 'Новое',
   'badge.beta': 'Бета',
@@ -71,6 +72,7 @@ const ru: Dict = {
   'app.files': 'Файлы для {os}',
   'app.screenshots': 'Скриншоты',
   'app.also': 'Другие платформы',
+  'app.moreFrom': 'Ещё от {owner}',
   'qr.tv.title': 'Установка на телевизор',
   'qr.tv.body':
     'Отсканируй код телефоном — откроется ссылка на APK. На телевизоре установи через Downloader или ADB.',
@@ -139,6 +141,7 @@ const en: Dict = {
   'sort.name': 'By name',
   'filter.all': 'All apps',
   'filter.favorites': 'Favorites',
+  'filter.licensed': 'Licensed',
   'filter.allCategories': 'All categories',
   'badge.new': 'New',
   'badge.beta': 'Beta',
@@ -182,6 +185,7 @@ const en: Dict = {
   'app.files': 'Files for {os}',
   'app.screenshots': 'Screenshots',
   'app.also': 'Other platforms',
+  'app.moreFrom': 'More from {owner}',
   'qr.tv.title': 'Install on your TV',
   'qr.tv.body':
     'Scan the code with your phone to open the APK link. On the TV, install via Downloader or ADB.',
