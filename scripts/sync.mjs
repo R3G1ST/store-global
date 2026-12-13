@@ -26,7 +26,7 @@ const API = 'https://api.github.com'
 const SEARCH_DELAY = 2200 // 30 запросов в минуту
 const GRAPHQL_BATCH = Number(process.env.GRAPHQL_BATCH || 25)
 const GRAPHQL_CONCURRENCY = Number(process.env.GRAPHQL_CONCURRENCY || 4)
-const DISCOVERY_TTL = 20 * 60 * 60 * 1000
+const DISCOVERY_TTL = 6 * 60 * 60 * 1000
 const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
 
 const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))

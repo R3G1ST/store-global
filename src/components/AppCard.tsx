@@ -51,7 +51,7 @@ export function AppCard({ app }: { app: AppSlim }) {
       <p className="card-desc">{app.tagline || app.repo}</p>
 
       <div className="card-foot">
-        <span className="ver">v{app.version}</span>
+        <span className="ver" title={`v${app.version}`}>v{app.version}</span>
         {isNew && <span className="tag tag-new">{t('badge.new')}</span>}
         <span className="when">{timeAgo(app.publishedAt, lang)}</span>
         {app.stars > 0 && <span className="stars" title={t('app.stars')}>★ {formatCount(app.stars)}</span>}

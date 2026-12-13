@@ -695,6 +695,12 @@ html[data-theme='light'] .tag-beta {
 }
 
 .ver {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
   font: 600 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #cfcbe8;
   background: rgba(124, 108, 255, 0.13);

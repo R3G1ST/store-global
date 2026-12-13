@@ -177,7 +177,7 @@ export function AppDetail({ apps }: Props) {
             </a>
             <p>{app.tagline}</p>
             <div className="detail-inline">
-              <span className="ver">v{app.version}</span>
+              <span className="ver" title={`v${app.version}`}>v{app.version}</span>
               {app.prerelease && <span className="tag tag-beta">{t('badge.beta')}</span>}
               {isNew && <span className="tag tag-new">{t('badge.new')}</span>}
               <span className="tag tag-warn" title={t('detail.disclaimer')}>
