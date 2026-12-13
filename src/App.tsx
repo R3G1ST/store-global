@@ -11,6 +11,10 @@ const AppDetail = lazy(() =>
   import('./components/AppDetail').then((module) => ({ default: module.AppDetail })),
 )
 
+const LiveRepo = lazy(() =>
+  import('./components/LiveRepo').then((module) => ({ default: module.LiveRepo })),
+)
+
 function RouteFallback() {
   const { t } = useI18n()
   return (
@@ -34,6 +38,14 @@ function Shell() {
           element={
             <Suspense fallback={<RouteFallback />}>
               <AppDetail apps={apps} />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/repo/:owner/:name"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <LiveRepo apps={apps} />
             </Suspense>
           }
         />

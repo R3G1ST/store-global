@@ -50,6 +50,8 @@ jobs:
 
       - name: Build site
         run: npm run build
+        env:
+          VITE_SEARCH_API: ${{ vars.SEARCH_API }}
 
       - name: Save catalog cache
         if: always()

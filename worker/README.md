@@ -1,0 +1,65 @@
+# R3 Index API (Cloudflare Worker)
+
+Прокси к GitHub Search и очередь добавления репозиториев. Нужен для того, чтобы:
+
+- искать на GitHub с серверным токеном (30 запросов/мин вместо 10);
+- логировать запросы и автоматически отправлять топ-результаты в индекс;
+- принимать заявки «Добавить в индекс» без раскрытия токена в браузере.
+
+## Развёртывание
+
+```bash
+cd worker
+npm i -g wrangler
+wrangler login
+
+# 1. Создай KV
+wrangler kv namespace create CACHE
+# скопируй id в wrangler.toml → [[kv_namespaces]] → id
+
+# 2. Токен GitHub (classic PAT, scope repo; нужен для repository_dispatch)
+wrangler secret put GITHUB_TOKEN
+
+# 3. Задеплой
+wrangler deploy
+```
+
+После деплоя укажи URL Worker'а в переменной репозитория:
+
+**Settings → Secrets and variables → Actions → Variables → New variable**
+
+```
+SEARCH_API = https://r3-index-api.<account>.workers.dev
+```
+
+Workflow `Index` передаёт её в сборку как `VITE_SEARCH_API`. Без переменной сайт
+работает в резервном режиме: ищет напрямую через GitHub API (10 запросов/мин на
+пользователя), а «Добавить в индекс» открывает GitHub Issue.
+
+## Эндпоинты
+
+| Метод | Путь | Что делает |
+|---|---|---|
+| GET | `/search?q=` | поиск репозиториев, кэш 10 минут |
+| GET | `/repo?full=owner/name` | репозиторий + последний релиз |
+| POST | `/suggest` `{repo}` | ставит репозиторий в очередь `add-repo` |
+| GET | `/health` | проверка |
+
+## Авто-добавление
+
+В `wrangler.toml`:
+
+```toml
+[vars]
+AUTO_INGEST = "true"
+```
+
+Тогда после каждого поиска Worker отправляет до 2 новых репозиториев в
+`repository_dispatch: add-repo` (не больше 25 в сутки, с дедупликацией).
+Workflow `Add repo` добавляет их в `curated.json` и запускает пересборку индекса.
+
+## Ограничения
+
+- Cloudflare Workers free: 100 тыс. запросов/день — с запасом.
+- GitHub PAT лежит только в секретах Worker'а.
+- Если Worker недоступен, сайт автоматически использует прямой GitHub API.

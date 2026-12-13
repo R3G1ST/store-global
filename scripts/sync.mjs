@@ -22,6 +22,7 @@ const APP_DIR = path.join(OUT_DIR, 'app')
 const DETAIL_DIR = path.join(OUT_DIR, 'detail')
 const ICON_DIR = path.join(OUT_DIR, 'icons')
 const BLOCKLIST_FILE = path.join(ROOT, 'blocklist.json')
+const CURATED_FILE = path.join(ROOT, 'curated.json')
 const STATE_DIR = path.join(ROOT, '.cache')
 const DISCOVERY_FILE = path.join(STATE_DIR, 'discovered.json')
 const NODES_FILE = path.join(STATE_DIR, 'nodes.jsonl')
@@ -35,11 +36,19 @@ const ICON_STARS_MIN = Number(process.env.ICON_STARS_MIN || 300)
 const ICON_CONCURRENCY = 6
 const MAX_SEARCH_PAGES = 10 // GitHub отдаёт максимум 1000 результатов на запрос
 
-const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
+const BASE_TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
   .split(',')
   .map((topic) => topic.trim())
   .filter(Boolean)
-const STARS_MIN = Number(process.env.STARS_MIN ?? CONFIG.starsMin ?? 0)
+const STARS_OVERRIDE = process.env.STARS_MIN ? Number(process.env.STARS_MIN) : null
+const STARS_MIN = STARS_OVERRIDE ?? Number(CONFIG.starsMin ?? 0)
+const TOPIC_SPECS = [
+  ...BASE_TOPICS.map((topic) => ({ topic, stars: STARS_MIN })),
+  ...(CONFIG.extraTopics ?? []).map((item) => ({
+    topic: item.topic,
+    stars: STARS_OVERRIDE ?? Number(item.stars ?? CONFIG.starsMin ?? 0),
+  })),
+].filter((item, index, list) => item.topic && list.findIndex((x) => x.topic === item.topic) === index)
 const LANGUAGE_RATIO = Number(process.env.LANGUAGE_RATIO ?? CONFIG.minLatinCyrillicRatio ?? 0.7)
 
 const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
@@ -69,13 +78,13 @@ const EXT_PLATFORM = {
   ipa: 'ios',
 }
 
-const ARCHIVE_EXT = /\.(zip|7z|tar|tgz|tar\.gz|tar\.xz|tar\.bz2)$/i
+const ARCHIVE_EXT = /\.(zip|rar|7z|tar|tgz|tar\.gz|tar\.xz|tar\.bz2)$/i
 const IGNORED_EXT = /\.(sha256|sha256sum|sha512|md5|sig|asc|txt|json|yml|yaml|toml|xml|blockmap|html)$/i
 
 const CATEGORY_RULES = [
   ['games', ['game', 'games', 'gaming', 'emulator', 'emulation', 'game-engine', 'minecraft', 'puzzle', 'arcade']],
   ['streaming', ['streaming', 'iptv', 'media-server', 'plex', 'jellyfin', 'stremio', 'video-streaming']],
-  ['security', ['security', 'vpn', 'proxy', 'privacy', 'password', 'password-manager', 'encryption', 'firewall', 'adblock', '2fa', 'pentest']],
+  ['security', ['security', 'vpn', 'proxy', 'privacy', 'password', 'password-manager', 'encryption', 'firewall', 'adblock', '2fa', 'pentest', 'zapret', 'dpi', 'dpi-bypass', 'dpi-bypassing', 'censorship-circumvention', 'unblock', 'unblocker', 'goodbyedpi', 'winws']],
   ['communication', ['communication', 'chat', 'messaging', 'email', 'mail', 'matrix', 'discord', 'telegram', 'slack', 'signal', 'irc', 'voip']],
   ['productivity', ['productivity', 'notes', 'note-taking', 'todo', 'task', 'calendar', 'office', 'markdown', 'wiki', 'project-management', 'time-tracking']],
   ['media', ['media', 'video', 'audio', 'music', 'player', 'video-player', 'music-player', 'movies', 'podcast', 'photo', 'image', 'gallery', 'camera']],
@@ -86,7 +95,7 @@ const CATEGORY_RULES = [
 const CATEGORY_HINTS = [
   ['games', /\b(game|games|chess|emulator|minecraft|puzzle|arcade|pokemon|sudoku|solitaire|roguelike)\b/i],
   ['streaming', /\b(iptv|media server|streaming server|plex|jellyfin)\b/i],
-  ['security', /\b(vpn|proxy|password manager|firewall|encrypt|authenticator|2fa)\b/i],
+  ['security', /(\bvpn\b|\bproxy\b|password manager|firewall|encrypt|authenticator|\b2fa\b|обход блокиров|блокировк|zapret|dpi[- ]?bypass|unblock)/i],
   ['communication', /\b(messenger|chat client|e-?mail client|\bchat\b|\bmail\b)\b/i],
   ['productivity', /\b(note[- ]taking|to-?do|task manager|calendar|planner|kanban)\b/i],
   ['media', /\b(video|audio|music|media|movie|photo) (player|editor|converter|library)\b/i],
@@ -251,7 +260,7 @@ async function collectPages(query, total, found, stats) {
 }
 
 function discoveryKey() {
-  return JSON.stringify({ topics: TOPICS, stars: STARS_MIN })
+  return JSON.stringify({ topics: TOPIC_SPECS })
 }
 
 function cacheRepo(repo) {
@@ -276,19 +285,29 @@ async function saveDiscovery(repos, fullAt) {
   )
 }
 
+async function loadCurated() {
+  try {
+    const data = JSON.parse(await readFile(CURATED_FILE, 'utf8'))
+    return (data.repos ?? [])
+      .map((repo) => String(repo).trim())
+      .filter((repo) => /^[\w.-]+\/[\w.-]+$/.test(repo))
+  } catch {
+    return []
+  }
+}
+
 async function fullDiscover() {
   const stats = { discovered: 0, truncated: [] }
   const found = new Map()
-  const base = Math.max(0, Number(STARS_MIN) || 0)
 
-  for (const topic of TOPICS) {
+  for (const spec of TOPIC_SPECS) {
     const started = Date.now()
     const before = found.size
-    await collectRange(topic, base, null, found, stats)
+    await collectRange(spec.topic, Math.max(0, spec.stars), null, found, stats)
     console.log(
-      `  topic:${topic} — добавлено ${found.size - before}, всего ${found.size} (${Math.round(
-        (Date.now() - started) / 1000,
-      )} с)`,
+      `  topic:${spec.topic} (≥${spec.stars}) — добавлено ${found.size - before}, всего ${
+        found.size
+      } (${Math.round((Date.now() - started) / 1000)} с)`,
     )
   }
 
@@ -297,14 +316,16 @@ async function fullDiscover() {
 
 async function incrementalDiscover(cached) {
   const since = new Date(Date.parse(cached.at) - 86_400_000).toISOString().slice(0, 10)
-  const base = Math.max(0, Number(STARS_MIN) || 0)
   const map = new Map(cached.repos.map((repo) => [repo.full_name, repo]))
   let added = 0
   let updated = 0
 
-  for (const topic of TOPICS) {
+  for (const spec of TOPIC_SPECS) {
     const started = Date.now()
-    const query = `topic:${topic} stars:>=${base} fork:false archived:false mirror:false pushed:>=${since}`
+    const query = `topic:${spec.topic} stars:>=${Math.max(
+      0,
+      spec.stars,
+    )} fork:false archived:false mirror:false pushed:>=${since}`
     const total = await searchCount(query)
     if (total > MAX_SEARCH_PAGES * 100) {
       throw new Error(`слишком много изменений: ${total}`)
@@ -321,7 +342,7 @@ async function incrementalDiscover(cached) {
     }
 
     console.log(
-      `  topic:${topic} — обновлено ${found.size}, всего ${map.size} (${Math.round(
+      `  topic:${spec.topic} — обновлено ${found.size}, всего ${map.size} (${Math.round(
         (Date.now() - started) / 1000,
       )} с)`,
     )
@@ -337,6 +358,11 @@ async function discover() {
     cached = JSON.parse(await readFile(DISCOVERY_FILE, 'utf8'))
   } catch {
     /* кэша ещё нет */
+  }
+
+  if (cached && process.env.CACHED_DISCOVERY === '1') {
+    console.log(`  принудительно из кэша: ${cached.repos.length} репозиториев`)
+    return cached.repos
   }
 
   const now = Date.now()
@@ -632,7 +658,7 @@ function detectArch(name) {
   return null
 }
 
-function platformForAsset(name, topics) {
+function platformForAsset(name, topics, context = '') {
   const ext = assetExtension(name)
   if (!ext) return null
   if (IGNORED_EXT.test(name)) return null
@@ -652,6 +678,14 @@ function platformForAsset(name, topics) {
     if (/linux/.test(lower)) return 'linux'
     if (/android/.test(lower)) return 'android'
     if (/ios|iphone|ipad/.test(lower)) return 'ios'
+
+    // Архив без платформы в имени: смотрим темы и описание репозитория.
+    const text = `${topics.join(' ')} ${context}`.toLowerCase()
+    if (/\b(win|win32|win64|windows?|windivert)\b/.test(text)) return 'windows'
+    if (/\b(android|apk)\b/.test(text)) return 'android'
+    if (/\b(ios|iphone|ipad)\b/.test(text)) return 'ios'
+    if (/\b(mac|macos|osx|darwin)\b/.test(text)) return 'macos'
+    if (/\b(linux|openwrt|ubuntu|debian|fedora|arch|appimage)\b/.test(text)) return 'linux'
   }
 
   return null
@@ -688,14 +722,17 @@ function sortAssets(list) {
   })
 }
 
-function buildAssets(node, topics) {
+function buildAssets(node, topics, context = '', fallbackPlatform = null) {
   const release = node.latestRelease
   if (!release || release.isPrerelease) return null
 
   const assets = {}
   for (const asset of release.releaseAssets?.nodes ?? []) {
     if (!asset?.name || !asset.size) continue
-    const platform = platformForAsset(asset.name, topics)
+    let platform = platformForAsset(asset.name, topics, context)
+    if (!platform && fallbackPlatform && ARCHIVE_EXT.test(asset.name)) {
+      platform = fallbackPlatform
+    }
     if (!platform) continue
     if (!assets[platform]) assets[platform] = []
     assets[platform].push({
@@ -722,10 +759,11 @@ function buildAssets(node, topics) {
   return { assets, platforms, files, downloads, release }
 }
 
-function buildEntry(node, repo, previous) {
+function buildEntry(node, repo, previous, options = {}) {
   const fullName = node.nameWithOwner
   const topics = (node.repositoryTopics?.nodes ?? []).map(({ topic }) => topic.name).filter(Boolean)
-  const assetsInfo = buildAssets(node, topics)
+  const context = `${node.description ?? ''} ${topics.join(' ')}`
+  const assetsInfo = buildAssets(node, topics, context, options.fallbackPlatform ?? null)
   if (!assetsInfo) return null
 
   const { assets, platforms, files, downloads, release } = assetsInfo
@@ -778,6 +816,37 @@ function buildEntry(node, repo, previous) {
     assets,
     history,
   }
+}
+
+async function buildCuratedEntry(node, repo) {
+  const releases = await apiJson(`/repos/${repo.full_name}/releases?per_page=15`)
+  if (!Array.isArray(releases) || releases.length === 0) return null
+
+  const nodes = releases
+    .filter((release) => !release.prerelease)
+    .map((release) => ({
+      tagName: release.tag_name,
+      publishedAt: release.published_at,
+      isPrerelease: Boolean(release.prerelease),
+      url: release.html_url,
+      description: release.body,
+      releaseAssets: {
+        nodes: (release.assets ?? []).map((asset) => ({
+          name: asset.name,
+          size: asset.size,
+          downloadCount: asset.download_count ?? 0,
+        })),
+      },
+    }))
+
+  const synthetic = { ...node, releases: { nodes: nodes.slice(0, 3) } }
+  for (const release of nodes) {
+    const entry = buildEntry({ ...synthetic, latestRelease: release }, repo, undefined, {
+      fallbackPlatform: 'windows',
+    })
+    if (entry) return entry
+  }
+  return null
 }
 
 // ------------------------------------------------------------------- output
@@ -1002,6 +1071,23 @@ async function main() {
   const list = [...unique.values()].filter((repo) => !blocked.has(repo.full_name.toLowerCase()))
   console.log(`Найдено репозиториев: ${list.length}${blocked.size ? ` (заблокировано: ${blocked.size})` : ''}`)
 
+  const curatedNames = await loadCurated()
+  const curated = new Set(curatedNames.map((repo) => repo.toLowerCase()))
+  const known = new Set(list.map((repo) => repo.full_name.toLowerCase()))
+  let curatedAdded = 0
+  for (const name of curatedNames) {
+    const key = name.toLowerCase()
+    if (known.has(key) || blocked.has(key)) continue
+    const repo = await apiJson(`/repos/${name}`)
+    if (!repo || repo.archived) continue
+    list.push(cacheRepo(repo))
+    known.add(key)
+    curatedAdded++
+  }
+  if (curatedNames.length > 0) {
+    console.log(`Курируемых репозиториев: ${curatedNames.length}, добавлено новых: ${curatedAdded}`)
+  }
+
   const cache = await loadNodes()
   const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
   console.log(`В кэше: ${list.length - toEnrich.length}, к обогащению: ${toEnrich.length}`)
@@ -1020,7 +1106,10 @@ async function main() {
     // Если репозиторий изменился, но свежий ответ не пришёл, показываем прошлую
     // версию — лучше, чем временно убрать приложение из каталога.
     if (!cached || !cached.node) continue
-    const entry = buildEntry(cached.node, repo)
+    let entry = buildEntry(cached.node, repo)
+    if (!entry && curated.has(repo.full_name.toLowerCase())) {
+      entry = await buildCuratedEntry(cached.node, repo)
+    }
     if (!entry || seen.has(entry.slug)) continue
     if (!isSupportedLanguage(entry.name, entry.description)) {
       stats.languageFiltered++

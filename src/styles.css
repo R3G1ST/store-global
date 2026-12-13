@@ -1727,3 +1727,136 @@ html[data-theme='light'] .prose a {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.search-wrap .search {
+  width: 100%;
+  flex: none;
+}
+
+.search-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: 430px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: var(--shadow-card);
+}
+
+.sm-head {
+  padding: 9px 10px 4px;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.sm-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sm-item.active,
+.sm-item:hover {
+  background: var(--surface-2);
+}
+
+.sm-ic {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.sm-ic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sm-ic.sm-gh {
+  color: var(--muted);
+}
+
+.sm-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.sm-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-sub {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-meta {
+  flex: none;
+  color: var(--muted-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-state {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sm-foot {
+  padding: 8px 10px 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  color: var(--muted-2);
+  font-size: 10.5px;
+}
+
+.tag-live {
+  border: 1px solid rgba(74, 163, 255, 0.35);
+  background: rgba(74, 163, 255, 0.1);
+  color: #4aa3ff;
+}
+
+.live-release-meta {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}

@@ -4,7 +4,9 @@ import type { AppSlim, PlatformId } from '../types'
 import { appPlatforms, PLATFORM_META, PLATFORM_ORDER } from '../lib/platforms'
 import { categoryLabel, useI18n } from '../lib/i18n'
 import { useFavorites } from '../lib/favorites'
+import { matchScore } from '../lib/search'
 import { AppCard } from './AppCard'
+import { SearchAutocomplete } from './SearchAutocomplete'
 
 type SortKey = 'updated' | 'downloads' | 'stars' | 'name'
 
@@ -21,6 +23,7 @@ const CATEGORY_ORDER = [
 ]
 
 const SORT_KEYS: SortKey[] = ['stars', 'updated', 'downloads', 'name']
+const PAGE_SIZE = 60
 
 const CATEGORY_SYNONYMS: Record<string, string> = {
   games: 'игры игра игровой game games gaming эмулятор',
@@ -33,18 +36,6 @@ const CATEGORY_SYNONYMS: Record<string, string> = {
   productivity: 'продуктивность заметки задачи productivity notes',
   apps: 'приложения apps',
 }
-
-function matchScore(app: AppSlim, needle: string): number {
-  const name = app.name.toLowerCase()
-  if (name === needle) return 0
-  if (name.startsWith(needle)) return 1
-  if (name.includes(needle)) return 2
-  if (app.tagline.toLowerCase().includes(needle)) return 3
-  if (app.topics.some((topic) => topic.includes(needle))) return 4
-  if (app.repo.toLowerCase().includes(needle)) return 5
-  return 6
-}
-const PAGE_SIZE = 60
 
 interface Props {
   apps: AppSlim[]
@@ -236,22 +227,12 @@ export function Catalog({ apps, loading, error }: Props) {
         <p className="sub">{t('hero.sub')}</p>
 
         <div className="searchrow">
-          <label className="search">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              onChange={(event) => setParam('q', event.target.value || null)}
-              placeholder={t('search.placeholder')}
-              autoComplete="off"
-              aria-label={t('search.placeholder')}
-            />
-            <kbd className="search-hint">⌘K</kbd>
-          </label>
+          <SearchAutocomplete
+            apps={apps}
+            query={query}
+            onQueryChange={(value) => setParam('q', value || null)}
+            inputRef={searchRef}
+          />
 
           <select
             className="sortsel"

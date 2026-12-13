@@ -21,5 +21,63 @@
     "emulator",
     "qt"
   ],
-  "minLatinCyrillicRatio": 0.7
+  "minLatinCyrillicRatio": 0.7,
+  "extraTopics": [
+    {
+      "topic": "windows",
+      "stars": 100
+    },
+    {
+      "topic": "linux",
+      "stars": 100
+    },
+    {
+      "topic": "macos",
+      "stars": 100
+    },
+    {
+      "topic": "android",
+      "stars": 100
+    },
+    {
+      "topic": "ios",
+      "stars": 100
+    },
+    {
+      "topic": "gui",
+      "stars": 50
+    },
+    {
+      "topic": "desktop",
+      "stars": 50
+    },
+    {
+      "topic": "vpn",
+      "stars": 20
+    },
+    {
+      "topic": "proxy",
+      "stars": 20
+    },
+    {
+      "topic": "dpi-bypass",
+      "stars": 10
+    },
+    {
+      "topic": "censorship-circumvention",
+      "stars": 10
+    },
+    {
+      "topic": "flutter",
+      "stars": 100
+    },
+    {
+      "topic": "qt",
+      "stars": 50
+    },
+    {
+      "topic": "gtk",
+      "stars": 50
+    }
+  ]
 }
