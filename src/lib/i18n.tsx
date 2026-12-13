@@ -17,7 +17,7 @@ const ru: Dict = {
   'hero.badge': 'Индекс GitHub',
   'hero.title': 'Приложения с открытым кодом',
   'hero.sub':
-    'Десятки тысяч приложений из публичных репозиториев GitHub: macOS, Windows, Linux, Android и iOS. Ссылки на оригинальные релизы, без регистрации.',
+    'Тысячи приложений из публичных репозиториев GitHub: macOS, Windows, Linux, Android и iOS. Ссылки на оригинальные релизы, без регистрации.',
   'stat.apps': 'приложений',
   'stat.platforms': 'платформ',
   'stat.files': 'файлов',
@@ -126,7 +126,7 @@ const en: Dict = {
   'hero.badge': 'GitHub index',
   'hero.title': 'Open-source apps',
   'hero.sub':
-    'Tens of thousands of apps from public GitHub repositories: macOS, Windows, Linux, Android and iOS. Links to original releases, no sign-up.',
+    'Thousands of apps from public GitHub repositories: macOS, Windows, Linux, Android and iOS. Links to original releases, no sign-up.',
   'stat.apps': 'apps',
   'stat.platforms': 'platforms',
   'stat.files': 'files',

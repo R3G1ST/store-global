@@ -73,6 +73,7 @@ export function Catalog({ apps, loading, error }: Props) {
       { replace: true },
     )
     setLimit(PAGE_SIZE)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   useEffect(() => {
@@ -98,13 +99,14 @@ export function Catalog({ apps, loading, error }: Props) {
       const raw = sessionStorage.getItem('r3-catalog-scroll')
       if (!raw) return
       const saved = JSON.parse(raw) as { path?: string; y?: number }
-      if (saved.path === location.pathname && typeof saved.y === 'number') {
+      const key = `${location.pathname}${location.search}`
+      if (saved.path === key && typeof saved.y === 'number') {
         window.scrollTo(0, saved.y)
       }
     } catch {
       /* ignore */
     }
-  }, [loading, location.pathname])
+  }, [loading, location.pathname, location.search])
 
   useEffect(() => {
     let frame = 0
@@ -113,7 +115,10 @@ export function Catalog({ apps, loading, error }: Props) {
       frame = requestAnimationFrame(() => {
         sessionStorage.setItem(
           'r3-catalog-scroll',
-          JSON.stringify({ path: location.pathname, y: window.scrollY }),
+          JSON.stringify({
+            path: `${location.pathname}${location.search}`,
+            y: window.scrollY,
+          }),
         )
       })
     }
@@ -122,7 +127,7 @@ export function Catalog({ apps, loading, error }: Props) {
       window.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(frame)
     }
-  }, [location.pathname])
+  }, [location.pathname, location.search])
 
   const stats = useMemo(() => {
     const files = apps.reduce((sum, app) => sum + app.files, 0)

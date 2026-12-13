@@ -36,6 +36,14 @@ const TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
 const STARS_MIN = Number(process.env.STARS_MIN ?? CONFIG.starsMin ?? 0)
 
 const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
+const PLATFORM_LABEL = {
+  macos: 'macOS',
+  windows: 'Windows',
+  linux: 'Linux',
+  androidtv: 'Android TV',
+  android: 'Android',
+  ios: 'iOS',
+}
 
 const EXT_PLATFORM = {
   dmg: 'macos',
@@ -431,16 +439,34 @@ function truncate(text, max) {
   return `${space > max * 0.6 ? cut.slice(0, space) : cut}`.trimEnd() + '…'
 }
 
-function prettyName(repository) {
-  const base = repository.replace(/\.git$/i, '')
+function prettifyNamePart(value) {
+  const base = String(value ?? '').replace(/\.git$/i, '')
   const spaced = base
     .replace(/[-_.]+/g, ' ')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/\s+/g, ' ')
     .trim()
+  if (!spaced) return ''
   const capitalized = spaced.charAt(0).toUpperCase() + spaced.slice(1)
   if (/[A-Z]/.test(base)) return capitalized
   return spaced.replace(/(^|\s)(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase())
+}
+
+function prettyName(repository) {
+  const [owner, name] = String(repository).split('/')
+  const display = prettifyNamePart(name)
+  if (display && !/^(releases?|downloads?|binaries|builds?|dist)$/i.test(display)) {
+    return display
+  }
+  return prettifyNamePart(owner) || display || repository
+}
+
+function versionFromTag(tag) {
+  const value = String(tag ?? '').trim()
+  if (!value) return '—'
+  const match = value.match(/v(\d[^/]*)$/i)
+  if (match) return match[1]
+  return value.replace(/^[vV]/, '')
 }
 
 function makeSlug(fullName) {
@@ -548,13 +574,13 @@ function buildEntry(node, repo, previous) {
   const { assets, platforms, files, downloads, release } = assetsInfo
   const description = cleanText(node.description)
   const tagline = truncate(description, 160)
-  const version = String(release.tagName ?? '').replace(/^[vV]/, '') || '—'
+  const version = versionFromTag(release.tagName)
   const slug = makeSlug(fullName)
 
   const history = [...(node.releases?.nodes ?? [])]
     .reverse()
     .map((item) => ({
-      version: String(item.tagName ?? '').replace(/^[vV]/, '') || '—',
+      version: versionFromTag(item.tagName),
       tag: item.tagName ?? '',
       publishedAt: item.publishedAt,
       url: item.url,
@@ -564,8 +590,11 @@ function buildEntry(node, repo, previous) {
   return {
     slug,
     repo: fullName,
-    name: prettyName(fullName.split('/')[1] ?? fullName),
-    tagline: tagline || description || fullName,
+    name: prettyName(fullName),
+    tagline:
+      tagline ||
+      description ||
+      `Приложение для ${platforms.map((platform) => PLATFORM_LABEL[platform]).join(', ')}`,
     category: categoryFor(topics, description),
     icon: previous?.icon ?? null,
     topics,
