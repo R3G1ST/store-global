@@ -15,8 +15,8 @@ const DAY = 86_400_000
 function cors(env) {
   return {
     'access-control-allow-origin': env.SITE_ORIGIN || '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type, accept',
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'access-control-allow-headers': 'content-type, accept, authorization',
     'access-control-max-age': '86400',
   }
 }
@@ -28,17 +28,48 @@ function json(data, status, env) {
   })
 }
 
-async function github(path, env, init = {}) {
+async function github(path, env, init = {}, token = env.GITHUB_TOKEN) {
   return fetch(`${API}${path}`, {
     ...init,
     headers: {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
-      authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      authorization: `Bearer ${token}`,
       'user-agent': 'r3-index-api',
       ...(init.headers || {}),
     },
   })
+}
+
+function randomId(bytes = 24) {
+  const data = crypto.getRandomValues(new Uint8Array(bytes))
+  return btoa(String.fromCharCode(...data))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+}
+
+function siteUrl(env) {
+  return (env.SITE_URL || env.SITE_ORIGIN || '').replace(/\/+$/, '')
+}
+
+function safeRedirect(value, env) {
+  const fallback = siteUrl(env)
+  if (!value) return fallback
+  return value.startsWith(env.SITE_ORIGIN || fallback) ? value : fallback
+}
+
+async function sessionFrom(request, env) {
+  const header = request.headers.get('authorization') || ''
+  const id = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!id) return null
+  const raw = await env.CACHE.get(`sess:${id}`)
+  if (!raw) return null
+  try {
+    return { id, ...JSON.parse(raw) }
+  } catch {
+    return null
+  }
 }
 
 async function rateLimit(env, ip) {
@@ -141,6 +172,149 @@ async function suggest(request, env) {
   return json({ queued: ok }, ok ? 200 : 502, env)
 }
 
+async function authLogin(request, env) {
+  if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+    return json({ error: 'oauth not configured' }, 503, env)
+  }
+  const url = new URL(request.url)
+  const redirect = safeRedirect(url.searchParams.get('redirect'), env)
+  const state = randomId(18)
+  await env.CACHE.put(`state:${state}`, redirect, { expirationTtl: 600 })
+
+  const params = new URLSearchParams({
+    client_id: env.GITHUB_CLIENT_ID,
+    redirect_uri: `${url.origin}/auth/callback`,
+    scope: 'read:user public_repo',
+    state,
+  })
+  return Response.redirect(`https://github.com/login/oauth/authorize?${params}`, 302)
+}
+
+async function authCallback(request, env) {
+  const url = new URL(request.url)
+  const code = url.searchParams.get('code')
+  const state = url.searchParams.get('state')
+  const redirect = state ? await env.CACHE.get(`state:${state}`) : null
+  const fallback = siteUrl(env)
+
+  if (!code || !redirect) {
+    return Response.redirect(`${fallback}/#auth=error`, 302)
+  }
+
+  const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_id: env.GITHUB_CLIENT_ID,
+      client_secret: env.GITHUB_CLIENT_SECRET,
+      code,
+    }),
+  })
+  const tokens = await tokenResponse.json()
+  if (!tokens.access_token) {
+    return Response.redirect(`${fallback}/#auth=error`, 302)
+  }
+
+  const userResponse = await github('/user', env, {}, tokens.access_token)
+  if (!userResponse.ok) {
+    return Response.redirect(`${fallback}/#auth=error`, 302)
+  }
+  const user = await userResponse.json()
+
+  const session = randomId(32)
+  const payload = {
+    token: tokens.access_token,
+    login: user.login,
+    name: user.name,
+    avatar: user.avatar_url,
+    createdAt: Date.now(),
+  }
+  await env.CACHE.put(`sess:${session}`, JSON.stringify(payload), {
+    expirationTtl: 30 * 86_400,
+  })
+  await env.CACHE.delete(`state:${state}`)
+  return Response.redirect(`${redirect}#session=${session}`, 302)
+}
+
+async function authMe(request, env) {
+  const session = await sessionFrom(request, env)
+  if (!session) return json({ error: 'unauthorized' }, 401, env)
+
+  const response = await github('/user', env, {}, session.token)
+  if (!response.ok) return json({ error: 'github' }, 502, env)
+  const user = await response.json()
+  return json(
+    {
+      user: {
+        login: user.login,
+        name: user.name,
+        avatar_url: user.avatar_url,
+        html_url: user.html_url,
+        public_repos: user.public_repos,
+        followers: user.followers,
+        bio: user.bio,
+      },
+    },
+    200,
+    env,
+  )
+}
+
+async function authLogout(request, env) {
+  const session = await sessionFrom(request, env)
+  if (session) await env.CACHE.delete(`sess:${session.id}`)
+  return json({ ok: true }, 200, env)
+}
+
+async function myRepos(request, env) {
+  const session = await sessionFrom(request, env)
+  if (!session) return json({ error: 'unauthorized' }, 401, env)
+  const response = await github(
+    '/user/repos?per_page=100&sort=updated&affiliation=owner',
+    env,
+    {},
+    session.token,
+  )
+  if (!response.ok) return json({ error: 'github' }, response.status, env)
+  return json({ items: await response.json() }, 200, env)
+}
+
+async function myStars(request, env) {
+  const session = await sessionFrom(request, env)
+  if (!session) return json({ error: 'unauthorized' }, 401, env)
+  const response = await github(
+    '/user/starred?per_page=100&sort=created&direction=desc',
+    env,
+    {},
+    session.token,
+  )
+  if (!response.ok) return json({ error: 'github' }, response.status, env)
+  return json({ items: await response.json() }, 200, env)
+}
+
+async function starRepo(request, env) {
+  const session = await sessionFrom(request, env)
+  if (!session) return json({ error: 'unauthorized' }, 401, env)
+
+  let body
+  try {
+    body = await request.json()
+  } catch {
+    return json({ error: 'bad json' }, 400, env)
+  }
+  const repo = String(body?.repo ?? '').trim()
+  const on = Boolean(body?.on)
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return json({ error: 'bad repo' }, 400, env)
+
+  const response = await github(
+    `/user/starred/${repo}`,
+    env,
+    { method: on ? 'PUT' : 'DELETE', headers: { 'content-length': '0' } },
+    session.token,
+  )
+  return json({ ok: response.ok, status: response.status }, response.ok ? 200 : 502, env)
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -165,6 +339,27 @@ export default {
       }
       if (request.method === 'POST' && url.pathname === '/suggest') {
         return await suggest(request, env)
+      }
+      if (request.method === 'GET' && url.pathname === '/auth/login') {
+        return await authLogin(request, env)
+      }
+      if (request.method === 'GET' && url.pathname === '/auth/callback') {
+        return await authCallback(request, env)
+      }
+      if (request.method === 'GET' && url.pathname === '/auth/me') {
+        return await authMe(request, env)
+      }
+      if (request.method === 'POST' && url.pathname === '/auth/logout') {
+        return await authLogout(request, env)
+      }
+      if (request.method === 'GET' && url.pathname === '/me/repos') {
+        return await myRepos(request, env)
+      }
+      if (request.method === 'GET' && url.pathname === '/me/stars') {
+        return await myStars(request, env)
+      }
+      if (request.method === 'POST' && url.pathname === '/star') {
+        return await starRepo(request, env)
       }
     } catch (error) {
       return json({ error: String(error) }, 500, env)

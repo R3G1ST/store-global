@@ -205,7 +205,7 @@ export function AppDetail({ apps }: Props) {
                 aria-pressed={favorite}
                 aria-label={favorite ? t('fav.remove') : t('fav.add')}
                 title={favorite ? t('fav.remove') : t('fav.add')}
-                onClick={() => toggle(app.slug)}
+                onClick={() => toggle(app.slug, app.repo)}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill={favorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
                   <path d="M12 20.5s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.6a4.5 4.5 0 0 1 7.5 2.9c0 5.4-7.5 10-7.5 10Z" />

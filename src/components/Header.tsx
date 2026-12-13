@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '../lib/i18n'
+import { useAuth } from '../lib/AuthContext'
 import { SITE_NAME, SITE_REPO } from '../config'
 
 type Theme = 'dark' | 'light'
@@ -12,6 +13,7 @@ function currentTheme(): Theme {
 
 export function Header() {
   const { t, lang, setLang } = useI18n()
+  const { user, configured, login } = useAuth()
   const [theme, setTheme] = useState<Theme>(currentTheme)
 
   useEffect(() => {
@@ -61,6 +63,16 @@ export function Header() {
               </svg>
             )}
           </button>
+          {user ? (
+            <Link className="profile-btn" to="/profile" title={t('nav.profile')}>
+              <img src={user.avatarUrl} alt="" />
+              <span>{user.login}</span>
+            </Link>
+          ) : configured ? (
+            <button className="ghost-btn outline" type="button" onClick={login}>
+              {t('nav.login')}
+            </button>
+          ) : null}
           <a
             className="ghost-btn outline"
             href={SITE_REPO}

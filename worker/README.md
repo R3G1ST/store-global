@@ -36,6 +36,20 @@ Workflow `Index` передаёт её в сборку как `VITE_SEARCH_API`.
 работает в резервном режиме: ищет напрямую через GitHub API (10 запросов/мин на
 пользователя), а «Добавить в индекс» открывает GitHub Issue.
 
+## Вход через GitHub
+
+1. https://github.com/settings/developers → New OAuth App
+2. Callback URL: `https://<worker>.workers.dev/auth/callback`
+3. Секреты:
+   ```bash
+   wrangler secret put GITHUB_CLIENT_ID
+   wrangler secret put GITHUB_CLIENT_SECRET
+   ```
+4. В переменных репозитория задай `SEARCH_API` и `AUTH_API` (URL Worker'а).
+
+Scope: `read:user public_repo` — нужен для чтения профиля и записи Stars.
+Токен GitHub хранится в KV, в браузер отдаётся только session id (30 дней).
+
 ## Эндпоинты
 
 | Метод | Путь | Что делает |
@@ -43,6 +57,13 @@ Workflow `Index` передаёт её в сборку как `VITE_SEARCH_API`.
 | GET | `/search?q=` | поиск репозиториев, кэш 10 минут |
 | GET | `/repo?full=owner/name` | репозиторий + последний релиз |
 | POST | `/suggest` `{repo}` | ставит репозиторий в очередь `add-repo` |
+| GET | `/auth/login` | начало OAuth |
+| GET | `/auth/callback` | обмен кода, сессия |
+| GET | `/auth/me` | профиль |
+| POST | `/auth/logout` | выход |
+| GET | `/me/repos` | репозитории пользователя |
+| GET | `/me/stars` | Stars пользователя |
+| POST | `/star` | поставить/снять звезду |
 | GET | `/health` | проверка |
 
 ## Авто-добавление

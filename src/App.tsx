@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { I18nProvider, useI18n } from './lib/i18n'
+import { AuthProvider } from './lib/AuthContext'
 import { useStore } from './lib/useStore'
 import { Header } from './components/Header'
 import { Footer } from './components/Footer'
@@ -13,6 +14,10 @@ const AppDetail = lazy(() =>
 
 const LiveRepo = lazy(() =>
   import('./components/LiveRepo').then((module) => ({ default: module.LiveRepo })),
+)
+
+const Profile = lazy(() =>
+  import('./components/Profile').then((module) => ({ default: module.Profile })),
 )
 
 function RouteFallback() {
@@ -49,6 +54,14 @@ function Shell() {
             </Suspense>
           }
         />
+        <Route
+          path="/profile"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <Profile apps={apps} />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<NotFound />} />
       </Routes>
       <Footer generatedAt={data?.generatedAt} />
@@ -59,7 +72,9 @@ function Shell() {
 export default function App() {
   return (
     <I18nProvider>
-      <Shell />
+      <AuthProvider>
+        <Shell />
+      </AuthProvider>
     </I18nProvider>
   )
 }

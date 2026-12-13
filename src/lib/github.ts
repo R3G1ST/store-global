@@ -82,7 +82,7 @@ interface RawRepo {
   updated_at: string
 }
 
-function mapRepo(item: RawRepo): GhRepo {
+export function mapRepo(item: RawRepo): GhRepo {
   return {
     full_name: item.full_name,
     owner: item.owner?.login ?? item.full_name.split('/')[0],

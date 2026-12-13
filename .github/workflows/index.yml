@@ -52,6 +52,7 @@ jobs:
         run: npm run build
         env:
           VITE_SEARCH_API: ${{ vars.SEARCH_API }}
+          VITE_AUTH_API: ${{ vars.AUTH_API }}
 
       - name: Save catalog cache
         if: always()

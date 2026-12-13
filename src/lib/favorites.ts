@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useAuth } from './AuthContext'
 
 const KEY = 'r3-favorites'
-const listeners = new Set<() => void>()
 
 function read(): string[] {
   try {
@@ -14,36 +14,64 @@ function read(): string[] {
   }
 }
 
-function write(next: string[]) {
+function write(value: string[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(next))
+    localStorage.setItem(KEY, JSON.stringify(value))
   } catch {
     /* ignore */
   }
-  for (const listener of listeners) listener()
 }
 
 export function useFavorites() {
+  const { session, toggleStar } = useAuth()
   const [favorites, setFavorites] = useState<string[]>(read)
 
   useEffect(() => {
-    const update = () => setFavorites(read())
-    listeners.add(update)
-    window.addEventListener('storage', update)
+    const reload = () => setFavorites(read())
+    window.addEventListener('storage', reload)
+    window.addEventListener('r3-favorites', reload)
     return () => {
-      listeners.delete(update)
-      window.removeEventListener('storage', update)
+      window.removeEventListener('storage', reload)
+      window.removeEventListener('r3-favorites', reload)
     }
   }, [])
 
-  function toggle(slug: string) {
-    const current = read()
-    write(current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug])
-  }
+  const isFavorite = useCallback(
+    (slug: string) => favorites.includes(slug),
+    [favorites],
+  )
 
-  return {
-    favorites,
-    toggle,
-    isFavorite: (slug: string) => favorites.includes(slug),
-  }
+  const toggle = useCallback(
+    (slug: string, repo?: string) => {
+      const next = favorites.includes(slug)
+        ? favorites.filter((item) => item !== slug)
+        : [...favorites, slug]
+      setFavorites(next)
+      write(next)
+      window.dispatchEvent(new Event('r3-favorites'))
+      if (session && repo) void toggleStar(repo, next.includes(slug))
+    },
+    [favorites, session, toggleStar],
+  )
+
+  const add = useCallback(
+    (slug: string) => {
+      if (favorites.includes(slug)) return
+      const next = [...favorites, slug]
+      setFavorites(next)
+      write(next)
+      window.dispatchEvent(new Event('r3-favorites'))
+    },
+    [favorites],
+  )
+
+  const addMany = useCallback((slugs: string[]) => {
+    setFavorites((previous) => {
+      const next = [...new Set([...previous, ...slugs])]
+      write(next)
+      return next
+    })
+  }, [])
+
+  return { favorites, isFavorite, toggle, add, addMany }
 }
