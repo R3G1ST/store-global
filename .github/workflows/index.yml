@@ -7,6 +7,11 @@ on:
     # Раз в сутки, ночью
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      skip_sync:
+        description: 'Собрать из кэша без синка каталога'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +47,7 @@ jobs:
       - run: npm ci
 
       - name: Sync catalog from GitHub releases
+        if: ${{ inputs.skip_sync != true }}
         run: node scripts/sync.mjs
         env:
           # Личный токен даёт 5000 запросов/час и 30 search/мин.
