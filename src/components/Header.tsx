@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '../lib/i18n'
 import { useAuth } from '../lib/AuthContext'
-import { SITE_NAME, SITE_REPO } from '../config'
+import { SITE_NAME } from '../config'
 
 type Theme = 'dark' | 'light'
 
@@ -73,14 +73,6 @@ export function Header() {
               {t('nav.login')}
             </button>
           ) : null}
-          <a
-            className="ghost-btn outline"
-            href={SITE_REPO}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t('nav.github')} ↗
-          </a>
         </div>
       </div>
     </header>

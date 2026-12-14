@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import type { AppSlim } from '../types'
 import type { GhRepo } from '../lib/github'
 import { issueUrl, suggestRepo } from '../lib/github'
+import { assetUrl } from '../lib/format'
+import { SITE_REPO } from '../config'
 import { useAuth } from '../lib/AuthContext'
 import { useFavorites } from '../lib/favorites'
 import { formatCount } from '../lib/format'
@@ -226,6 +228,22 @@ export function Profile({ apps }: Props) {
           )}
         </>
       )}
+
+      <section className="profile-about">
+        <h2>{t('profile.about')}</h2>
+        <p>{t('profile.aboutText')}</p>
+        <div className="profile-about-links">
+          <a href={SITE_REPO} target="_blank" rel="noopener noreferrer">
+            GitHub ↗
+          </a>
+          <a href={`${SITE_REPO}/issues`} target="_blank" rel="noopener noreferrer">
+            {t('profile.report')} ↗
+          </a>
+          <a href={assetUrl('data/feed.xml')} target="_blank" rel="noopener noreferrer">
+            RSS
+          </a>
+        </div>
+      </section>
     </main>
   )
 }

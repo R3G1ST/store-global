@@ -2060,3 +2060,83 @@ html[data-theme='light'] .prose a {
   padding: 6px 10px;
   font-size: 12px;
 }
+
+.foot-about {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 640px;
+}
+
+.foot-about b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.foot-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.foot-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text) !important;
+  font-size: 12px;
+  text-decoration: none !important;
+}
+
+.foot-repo:hover {
+  background: var(--surface-2);
+}
+
+.profile-about {
+  margin-top: 34px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.profile-about h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.profile-about p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.profile-about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+  font-size: 12.5px;
+}
+
+.profile-about-links a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.profile-about-links a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 760px) {
+  .foot-in {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

@@ -93,6 +93,7 @@ const ru: Dict = {
   'footer.left': 'Собрано автоматически из публичных релизов GitHub',
   'footer.updated': 'Обновлено {date}',
   'footer.source': 'Исходный код сайта',
+  'footer.repo': 'GitHub · R3G1ST/store-global',
   'footer.disclaimer': 'Независимый проект, не связан с GitHub, Inc.',
   'footer.storeJson': 'Как добавить приложение',
   'size.unknown': 'размер уточняется',
@@ -165,6 +166,9 @@ const ru: Dict = {
   'profile.add': 'Добавить в индекс',
   'profile.added': 'Добавлено',
   'profile.first100': 'Показаны первые 100.',
+  'profile.about': 'О проекте',
+  'profile.aboutText': 'R3 Index собирает приложения из публичных релизов GitHub. Вход нужен только для звёзд, избранного и своих репозиториев; сайт не получает доступ к приватным данным.',
+  'profile.report': 'Issues и предложения',
   'profile.bio': '',
 }
 
@@ -250,6 +254,7 @@ const en: Dict = {
   'footer.left': 'Collected automatically from public GitHub releases',
   'footer.updated': 'Updated {date}',
   'footer.source': 'Site source',
+  'footer.repo': 'GitHub · R3G1ST/store-global',
   'footer.disclaimer': 'Independent project, not affiliated with GitHub, Inc.',
   'footer.storeJson': 'How to add an app',
   'size.unknown': 'size unknown',
@@ -322,6 +327,9 @@ const en: Dict = {
   'profile.add': 'Add to index',
   'profile.added': 'Added',
   'profile.first100': 'Showing the first 100.',
+  'profile.about': 'About',
+  'profile.aboutText': 'R3 Index collects apps from public GitHub releases. Sign-in is only used for stars, favorites and your repositories; the site does not access private data.',
+  'profile.report': 'Issues and suggestions',
   'profile.bio': '',
 }
 
