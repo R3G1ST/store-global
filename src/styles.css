@@ -2455,3 +2455,14 @@ html[data-theme='light'] .translate-btn {
   color: var(--text);
   margin-left: 4px;
 }
+
+.admin-fallback {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid rgba(245, 166, 35, 0.35);
+  border-radius: 14px;
+  background: rgba(245, 166, 35, 0.08);
+  color: #f5c26b;
+  font-size: 12.5px;
+  line-height: 1.5;
+}

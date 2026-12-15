@@ -61,6 +61,71 @@ interface WorkerStats {
 
 const API = ((import.meta.env.VITE_SEARCH_API as string | undefined) || '').replace(/\/+$/, '')
 
+interface SlimIndex {
+  generatedAt: string
+  apps: Array<{
+    slug: string
+    repo: string
+    name: string
+    category: string
+    lang?: string
+    license: string | null
+    stars: number
+    files: number
+    icon: string | null
+    platforms: string[]
+  }>
+}
+
+function statsFromIndex(index: SlimIndex): AdminStats {
+  const categories: Record<string, number> = {}
+  const platforms: Record<string, number> = {}
+  const languages: Record<string, number> = { ru: 0, en: 0, other: 0 }
+  let files = 0
+  let licensed = 0
+  let icons = 0
+  for (const app of index.apps) {
+    categories[app.category] = (categories[app.category] ?? 0) + 1
+    for (const platform of app.platforms) platforms[platform] = (platforms[platform] ?? 0) + 1
+    const lang = app.lang ?? 'en'
+    languages[lang] = (languages[lang] ?? 0) + 1
+    files += app.files ?? 0
+    if (app.license) licensed++
+    if (app.icon) icons++
+  }
+  return {
+    generatedAt: index.generatedAt,
+    apps: index.apps.length,
+    files,
+    repos: index.apps.length,
+    pending: 0,
+    enriched: 0,
+    failed: 0,
+    enrichLimit: 1500,
+    level: 1,
+    levels: 5,
+    levelSpec: { baseStars: 5, extraScale: 1, extraMin: 0 },
+    nextLevel: null,
+    changed: false,
+    licensed,
+    icons,
+    added24h: 0,
+    added7d: 0,
+    languages,
+    categories,
+    platforms,
+    newApps: index.apps.slice(0, 20).map((app) => ({
+      slug: app.slug,
+      repo: app.repo,
+      name: app.name,
+      stars: app.stars,
+      lang: app.lang ?? 'en',
+      platforms: app.platforms,
+    })),
+    history: [],
+  }
+}
+
 function num(value: number): string {
   return new Intl.NumberFormat('ru-RU').format(value ?? 0)
 }
@@ -80,6 +145,7 @@ export function Admin() {
   const [workerError, setWorkerError] = useState(false)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [fallback, setFallback] = useState(false)
   const [now, setNow] = useState(Date.now())
 
   const load = useCallback(async () => {
@@ -90,9 +156,20 @@ export function Admin() {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const data = (await response.json()) as AdminStats
       setStats(data)
+      setFallback(false)
       setError(false)
     } catch {
-      setError(true)
+      try {
+        const indexResponse = await fetch(assetUrl(`data/index.json?t=${Date.now()}`), {
+          cache: 'no-store',
+        })
+        if (!indexResponse.ok) throw new Error('index')
+        setStats(statsFromIndex((await indexResponse.json()) as SlimIndex))
+        setFallback(true)
+        setError(false)
+      } catch {
+        setError(true)
+      }
     } finally {
       setLoading(false)
     }
@@ -173,6 +250,13 @@ export function Admin() {
           </button>
         </div>
       </div>
+
+      {fallback && (
+        <div className="admin-fallback">
+          stats.json ещё не сгенерирован (первый синк после обновления ещё не прошёл) — показаны базовые
+          цифры из индекса. Очередь, уровни и история появятся после ближайшей сборки.
+        </div>
+      )}
 
       <section className="admin-kpis">
         <div className="admin-kpi">
