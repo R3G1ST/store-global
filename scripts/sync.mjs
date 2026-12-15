@@ -11,6 +11,7 @@
  * Без токена используется GITHUB_TOKEN / GH_TOKEN / `gh auth token`.
  */
 import { mkdir, writeFile, readFile, readdir, rm, appendFile, access } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -27,6 +28,7 @@ const CURATED_FILE = path.join(ROOT, 'curated.json')
 const STATE_DIR = path.join(ROOT, '.cache')
 const DISCOVERY_FILE = path.join(STATE_DIR, 'discovered.json')
 const NODES_FILE = path.join(STATE_DIR, 'nodes.jsonl')
+const COVERAGE_FILE = path.join(STATE_DIR, 'coverage.json')
 const API = 'https://api.github.com'
 
 const SEARCH_DELAY = 2200 // 30 запросов в минуту
@@ -43,13 +45,40 @@ const BASE_TOPICS = (process.env.TOPICS || CONFIG.topics.join(','))
   .filter(Boolean)
 const STARS_OVERRIDE = process.env.STARS_MIN ? Number(process.env.STARS_MIN) : null
 const STARS_MIN = STARS_OVERRIDE ?? Number(CONFIG.starsMin ?? 0)
+
+const LEVELS =
+  Array.isArray(CONFIG.levels) && CONFIG.levels.length > 0
+    ? CONFIG.levels
+    : [{ baseStars: CONFIG.starsMin ?? 0, extraScale: 1, extraMin: 0 }]
+
+function readLevel() {
+  try {
+    const data = JSON.parse(readFileSync(COVERAGE_FILE, 'utf8'))
+    return Math.max(0, Math.min(Number(data.level) || 0, LEVELS.length - 1))
+  } catch {
+    return 0
+  }
+}
+
+const LEVEL_INDEX = readLevel()
+const LEVEL = LEVELS[LEVEL_INDEX]
 const TOPIC_SPECS = [
-  ...BASE_TOPICS.map((topic) => ({ topic, stars: STARS_MIN })),
+  ...BASE_TOPICS.map((topic) => ({
+    topic,
+    stars: STARS_OVERRIDE ?? Number(LEVEL.baseStars ?? CONFIG.starsMin ?? 0),
+  })),
   ...(CONFIG.extraTopics ?? []).map((item) => ({
     topic: item.topic,
-    stars: STARS_OVERRIDE ?? Number(item.stars ?? CONFIG.starsMin ?? 0),
+    stars:
+      STARS_OVERRIDE ??
+      Math.max(
+        Number(LEVEL.extraMin ?? 0),
+        Math.round(Number(item.stars ?? 0) * Number(LEVEL.extraScale ?? 1)),
+      ),
   })),
 ].filter((item, index, list) => item.topic && list.findIndex((x) => x.topic === item.topic) === index)
+
+const ENRICH_LIMIT = Number(process.env.ENRICH_LIMIT ?? CONFIG.enrichLimit ?? 1500)
 const LANGUAGE_RATIO = Number(process.env.LANGUAGE_RATIO ?? CONFIG.minLatinCyrillicRatio ?? 0.7)
 const HIDE_FOREIGN = CONFIG.hideForeign === true
 const DELTA = process.env.DELTA === '1'
@@ -263,7 +292,9 @@ async function collectPages(query, total, found, stats) {
 }
 
 function discoveryKey() {
-  return JSON.stringify({ topics: TOPIC_SPECS })
+  const key = { topics: TOPIC_SPECS }
+  if (LEVEL_INDEX > 0) key.level = LEVEL_INDEX
+  return JSON.stringify(key)
 }
 
 function cacheRepo(repo) {
@@ -518,6 +549,23 @@ async function enrichBatch(batch, stats) {
   throw new Error('GraphQL: батч не получен после повторов')
 }
 
+async function processBatch(batch, stats) {
+  try {
+    await enrichBatch(batch, stats)
+    return
+  } catch (error) {
+    if (batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2)
+      await processBatch(batch.slice(0, mid), stats)
+      await processBatch(batch.slice(mid), stats)
+      return
+    }
+    stats.failed = (stats.failed ?? 0) + 1
+    console.warn(`  репозиторий пропущен: ${batch[0].full_name} (${String(error.message).slice(0, 80)})`)
+    await appendNodes([{ n: batch[0].full_name, p: batch[0].pushed_at, d: null }])
+  }
+}
+
 async function enrichRepos(repos, stats) {
   const batches = chunks(repos, GRAPHQL_BATCH)
   let cursor = 0
@@ -526,12 +574,7 @@ async function enrichRepos(repos, stats) {
   async function worker() {
     while (cursor < batches.length) {
       const batch = batches[cursor++]
-      try {
-        await enrichBatch(batch, stats)
-      } catch (error) {
-        stats.failed = (stats.failed ?? 0) + batch.length
-        console.warn(`  батч пропущен (${batch.length}): ${error.message}`)
-      }
+      await processBatch(batch, stats)
       done += batch.length
       if (done % 500 < GRAPHQL_BATCH || done === repos.length) {
         process.stdout.write(`  обогащено ${done}/${repos.length}\n`)
@@ -1114,8 +1157,18 @@ async function main() {
   }
 
   const cache = await loadNodes()
-  const toEnrich = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
-  console.log(`В кэше: ${list.length - toEnrich.length}, к обогащению: ${toEnrich.length}`)
+  const pending = list.filter((repo) => cache.get(repo.full_name)?.pushedAt !== repo.pushed_at)
+  const toEnrich =
+    ENRICH_LIMIT > 0
+      ? [...pending]
+          .sort((a, b) => (b.stargazers_count ?? 0) - (a.stargazers_count ?? 0))
+          .slice(0, ENRICH_LIMIT)
+      : pending
+  console.log(
+    `Уровень охвата: ${LEVEL_INDEX + 1}/${LEVELS.length}; в кэше: ${list.length - pending.length}, ждут обогащения: ${
+      pending.length
+    }, за этот запуск: ${toEnrich.length}`,
+  )
 
   const stats = { enriched: 0, failed: 0, languageFiltered: 0 }
   if (toEnrich.length > 0) {
@@ -1123,6 +1176,24 @@ async function main() {
   }
 
   const freshCache = await loadNodes()
+  const missing = list.filter((repo) => {
+    const cached = freshCache.get(repo.full_name)
+    return !cached || cached.pushedAt !== repo.pushed_at
+  })
+
+  let nextLevel = null
+  if (missing.length === 0 && LEVEL_INDEX < LEVELS.length - 1) {
+    nextLevel = LEVEL_INDEX + 1
+    await mkdir(STATE_DIR, { recursive: true })
+    await writeFile(
+      COVERAGE_FILE,
+      JSON.stringify({ level: nextLevel, at: new Date().toISOString() }),
+    )
+    console.log(`Охват уровня ${LEVEL_INDEX + 1} обработан полностью → следующий запуск возьмёт уровень ${nextLevel + 1}`)
+  } else if (missing.length > 0) {
+    console.log(`Осталось обогатить: ${missing.length}`)
+  }
+
   const entries = []
   const seen = new Set()
 
@@ -1189,6 +1260,8 @@ async function main() {
       `  иконок: ${iconStats.total - iconStats.failed}/${iconStats.total}`,
       `  скрыто не на EN/RU: ${stats.languageFiltered}`,
       `  проверено запросами: ${toEnrich.length}`,
+      `  ждут обогащения: ${missing.length}`,
+      `  уровень охвата: ${LEVEL_INDEX + 1}/${LEVELS.length}${nextLevel != null ? ` → ${nextLevel + 1}` : ''}`,
       `  пропущено из-за ошибок: ${stats.failed ?? 0}`,
     ].join('\n'),
   )

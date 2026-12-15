@@ -5,7 +5,7 @@
   "repo": "R3G1ST/store-global",
   "siteUrl": "https://r3g1st.github.io/store-global",
   "starsMin": 5,
-  "maxApps": 30000,
+  "maxApps": 50000,
   "topics": [
     "desktop-app",
     "macos-app",
@@ -80,5 +80,33 @@
       "stars": 50
     }
   ],
-  "hideForeign": false
+  "hideForeign": false,
+  "enrichLimit": 1500,
+  "levels": [
+    {
+      "baseStars": 5,
+      "extraScale": 1,
+      "extraMin": 0
+    },
+    {
+      "baseStars": 3,
+      "extraScale": 0.5,
+      "extraMin": 10
+    },
+    {
+      "baseStars": 2,
+      "extraScale": 0.25,
+      "extraMin": 5
+    },
+    {
+      "baseStars": 1,
+      "extraScale": 0.1,
+      "extraMin": 3
+    },
+    {
+      "baseStars": 0,
+      "extraScale": 0.05,
+      "extraMin": 2
+    }
+  ]
 }

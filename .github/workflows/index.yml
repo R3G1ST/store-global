@@ -47,10 +47,19 @@ jobs:
           restore-keys: |
             index-data-
 
+      - name: Restore coverage level
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/coverage.json
+          key: coverage-${{ github.run_id }}
+          restore-keys: |
+            coverage-
+
       - name: Compute cache buckets
         id: bucket
         run: |
-          echo "hour=discovery-$(date -u +%Y-%m-%d-%H)" >> "$GITHUB_OUTPUT"
+          level=$(jq -r '.level // 0' .cache/coverage.json 2>/dev/null || echo 0)
+          echo "hour=discovery-L${level}-$(date -u +%Y-%m-%d-%H)" >> "$GITHUB_OUTPUT"
           echo "block=nodes-$(date -u +%Y-%m-%d)-$(printf '%02d' $((10#$(date -u +%H)/4)))" >> "$GITHUB_OUTPUT"
           echo "catalog=catalog-$(date -u +%Y-%m-%d)-$(printf '%02d' $((10#$(date -u +%H)/4)))" >> "$GITHUB_OUTPUT"
 
@@ -97,6 +106,13 @@ jobs:
         with:
           path: .cache/discovered.json
           key: ${{ steps.bucket.outputs.hour }}
+
+      - name: Save coverage level
+        if: always() && inputs.skip_sync != true
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/coverage.json
+          key: coverage-${{ github.run_id }}
 
       - name: Save nodes state
         if: always() && inputs.skip_sync != true && steps.nodes-cache.outputs.cache-hit != 'true'
