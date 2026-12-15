@@ -1073,7 +1073,7 @@ function dedupeEntries(entries) {
   return [...map.values()]
 }
 
-async function writeOutput(entries, generatedAt, hash) {
+async function writeOutput(entries, generatedAt, hash, curated = new Set()) {
   await rm(DETAIL_DIR, { recursive: true, force: true })
   await rm(APP_DIR, { recursive: true, force: true })
   await mkdir(DETAIL_DIR, { recursive: true })
@@ -1081,7 +1081,13 @@ async function writeOutput(entries, generatedAt, hash) {
   const sorted = [...entries].sort(
     (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
   )
-  const capped = sorted.slice(0, Math.max(1, Number(CONFIG.maxApps) || 30000))
+  const maxApps = Math.max(1, Number(CONFIG.maxApps) || 50000)
+  const isCurated = (entry) => curated.has(entry.repo.toLowerCase())
+  const forced = sorted.filter(isCurated)
+  const regular = sorted.filter((entry) => !isCurated(entry))
+  const capped = [...forced, ...regular.slice(0, Math.max(0, maxApps - forced.length))].sort(
+    (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
+  )
   const index = {
     generatedAt,
     owner: CONFIG.owner,
@@ -1236,7 +1242,7 @@ async function main() {
   let total = uniqueEntries.length
 
   if (changed) {
-    total = await writeOutput(uniqueEntries, generatedAt, newHash)
+    total = await writeOutput(uniqueEntries, generatedAt, newHash, curated)
     await cleanupIcons(uniqueEntries)
   } else {
     console.log('Изменений в каталоге нет — сборка не требуется')
@@ -1350,7 +1356,9 @@ async function main() {
       '',
       `Готово за ${Math.round((Date.now() - started) / 60_000)} мин`,
       `  репозиториев в выдаче: ${list.length}`,
-      `  приложений: ${total}`,
+      `  приложений: ${total} (курируемых: ${
+        uniqueEntries.filter((entry) => curated.has(entry.repo.toLowerCase())).length
+      }, лимит авто: ${CONFIG.maxApps ?? 50000})`,
       `  дублей объединено: ${entries.length - uniqueEntries.length}`,
       `  иконок: ${iconStats.total - iconStats.failed}/${iconStats.total}`,
       `  скрыто не на EN/RU: ${stats.languageFiltered}`,
