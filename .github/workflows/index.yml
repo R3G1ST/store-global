@@ -108,7 +108,7 @@ jobs:
           key: ${{ steps.bucket.outputs.hour }}
 
       - name: Save coverage level
-        if: always() && inputs.skip_sync != true
+        if: always() && inputs.skip_sync != true && hashFiles('.cache/coverage.json') != ''
         uses: actions/cache/save@v4
         with:
           path: .cache/coverage.json
