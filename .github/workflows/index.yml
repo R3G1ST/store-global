@@ -55,6 +55,14 @@ jobs:
           restore-keys: |
             coverage-
 
+      - name: Restore stats state
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/stats-state.json
+          key: stats-state-${{ github.run_id }}
+          restore-keys: |
+            stats-state-
+
       - name: Compute cache buckets
         id: bucket
         run: |
@@ -113,6 +121,13 @@ jobs:
         with:
           path: .cache/coverage.json
           key: coverage-${{ github.run_id }}
+
+      - name: Save stats state
+        if: always() && inputs.skip_sync != true && hashFiles('.cache/stats-state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/stats-state.json
+          key: stats-state-${{ github.run_id }}
 
       - name: Save nodes state
         if: always() && inputs.skip_sync != true && steps.nodes-cache.outputs.cache-hit != 'true'

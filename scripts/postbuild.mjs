@@ -236,6 +236,12 @@ ${urls
     .replace('</head>', '<meta name="robots" content="noindex" /></head>')
   await writeFile(path.join(DIST, '404.html'), notFound)
 
+  const admin = template
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>Админка — ${SITE_NAME}</title>`)
+    .replace('</head>', '<meta name="robots" content="noindex, nofollow" /></head>')
+  await mkdir(path.join(DIST, 'admin'), { recursive: true })
+  await writeFile(path.join(DIST, 'admin', 'index.html'), admin)
+
   await generateOg()
 
   const ogDir = path.join(DIST, 'data/og')

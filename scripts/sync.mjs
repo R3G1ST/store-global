@@ -29,6 +29,7 @@ const STATE_DIR = path.join(ROOT, '.cache')
 const DISCOVERY_FILE = path.join(STATE_DIR, 'discovered.json')
 const NODES_FILE = path.join(STATE_DIR, 'nodes.jsonl')
 const COVERAGE_FILE = path.join(STATE_DIR, 'coverage.json')
+const STATS_STATE_FILE = path.join(STATE_DIR, 'stats-state.json')
 const API = 'https://api.github.com'
 
 const SEARCH_DELAY = 2200 // 30 запросов в минуту
@@ -1220,9 +1221,11 @@ async function main() {
   const iconStats = await applyIcons(uniqueEntries)
 
   let oldHash = null
+  let oldSlugs = new Set()
   try {
     const oldIndex = JSON.parse(await readFile(path.join(OUT_DIR, 'index.json'), 'utf8'))
     oldHash = oldIndex.hash ?? null
+    oldSlugs = new Set((oldIndex.apps ?? []).map((app) => app.slug))
   } catch {
     /* каталога ещё нет */
   }
@@ -1240,6 +1243,98 @@ async function main() {
   }
 
   await setOutput('changed', changed ? 'true' : 'false')
+
+  // ---- статистика для админки
+  let statsState = { history: [], seen: {} }
+  try {
+    statsState = { ...statsState, ...JSON.parse(await readFile(STATS_STATE_FILE, 'utf8')) }
+  } catch {
+    /* первый запуск */
+  }
+
+  const nowMs = Date.now()
+  const currentSlugs = new Set(uniqueEntries.map((entry) => entry.slug))
+  for (const entry of uniqueEntries) {
+    if (!statsState.seen[entry.slug]) statsState.seen[entry.slug] = new Date(nowMs).toISOString()
+  }
+  for (const slug of Object.keys(statsState.seen)) {
+    if (!currentSlugs.has(slug)) delete statsState.seen[slug]
+  }
+
+  const DAY_MS = 86_400_000
+  const seenValues = Object.values(statsState.seen)
+  const added24h = seenValues.filter((iso) => nowMs - Date.parse(iso) < DAY_MS).length
+  const added7d = seenValues.filter((iso) => nowMs - Date.parse(iso) < 7 * DAY_MS).length
+
+  const newApps = uniqueEntries
+    .filter((entry) => !oldSlugs.has(entry.slug))
+    .sort((a, b) => b.stars - a.stars)
+    .slice(0, 30)
+    .map((entry) => ({
+      slug: entry.slug,
+      repo: entry.repo,
+      name: entry.name,
+      stars: entry.stars,
+      lang: entry.lang ?? 'en',
+      platforms: entry.platforms,
+    }))
+
+  const categories = {}
+  const platforms = {}
+  const languages = { ru: 0, en: 0, other: 0 }
+  let files = 0
+  let licensed = 0
+  let icons = 0
+  for (const entry of uniqueEntries) {
+    categories[entry.category] = (categories[entry.category] ?? 0) + 1
+    for (const platform of entry.platforms) platforms[platform] = (platforms[platform] ?? 0) + 1
+    const lang = entry.lang ?? 'en'
+    languages[lang] = (languages[lang] ?? 0) + 1
+    files += entry.files
+    if (entry.license) licensed++
+    if (entry.icon) icons++
+  }
+
+  const historyEntry = {
+    at: generatedAt,
+    apps: total,
+    repos: list.length,
+    pending: missing.length,
+    enriched: stats.enriched,
+    failed: stats.failed ?? 0,
+    level: LEVEL_INDEX + 1,
+    changed,
+    seconds: Math.round((Date.now() - started) / 1000),
+  }
+  statsState.history = [...(statsState.history ?? []), historyEntry].slice(-200)
+  await mkdir(STATE_DIR, { recursive: true })
+  await writeFile(STATS_STATE_FILE, JSON.stringify(statsState))
+
+  const adminStats = {
+    generatedAt,
+    apps: total,
+    files,
+    repos: list.length,
+    pending: missing.length,
+    enriched: stats.enriched,
+    failed: stats.failed ?? 0,
+    enrichLimit: ENRICH_LIMIT,
+    level: LEVEL_INDEX + 1,
+    levels: LEVELS.length,
+    levelSpec: LEVEL,
+    nextLevel: nextLevel != null ? nextLevel + 1 : null,
+    changed,
+    licensed,
+    icons,
+    added24h,
+    added7d,
+    languages,
+    categories,
+    platforms,
+    newApps,
+    history: statsState.history.slice(-60),
+  }
+  await writeFile(path.join(OUT_DIR, 'stats.json'), JSON.stringify(adminStats))
 
   // Компактим кэш: оставляем только репозитории текущей выдачи.
   const compact = list

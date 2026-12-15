@@ -20,6 +20,10 @@ const Profile = lazy(() =>
   import('./components/Profile').then((module) => ({ default: module.Profile })),
 )
 
+const Admin = lazy(() =>
+  import('./components/Admin').then((module) => ({ default: module.Admin })),
+)
+
 function RouteFallback() {
   const { t } = useI18n()
   return (
@@ -59,6 +63,14 @@ function Shell() {
           element={
             <Suspense fallback={<RouteFallback />}>
               <Profile apps={apps} />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <Admin />
             </Suspense>
           }
         />
