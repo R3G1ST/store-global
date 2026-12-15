@@ -3,7 +3,7 @@
  * Статические страницы приложений, OG-картинки, sitemap и PWA-иконки.
  * Запускается после vite build, работает с dist/.
  */
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 
@@ -241,6 +241,8 @@ ${urls
     .replace('</head>', '<meta name="robots" content="noindex, nofollow" /></head>')
   await mkdir(path.join(DIST, 'admin'), { recursive: true })
   await writeFile(path.join(DIST, 'admin', 'index.html'), admin)
+
+  await rm(path.join(DIST, 'data', 'stats.json'), { force: true })
 
   await generateOg()
 

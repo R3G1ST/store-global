@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { assetUrl, formatDate } from '../lib/format'
 import { categoryLabel, useI18n } from '../lib/i18n'
+import { useAuth } from '../lib/AuthContext'
 
 interface HistoryEntry {
   at: string
@@ -61,71 +62,6 @@ interface WorkerStats {
 
 const API = ((import.meta.env.VITE_SEARCH_API as string | undefined) || '').replace(/\/+$/, '')
 
-interface SlimIndex {
-  generatedAt: string
-  apps: Array<{
-    slug: string
-    repo: string
-    name: string
-    category: string
-    lang?: string
-    license: string | null
-    stars: number
-    files: number
-    icon: string | null
-    platforms: string[]
-  }>
-}
-
-function statsFromIndex(index: SlimIndex): AdminStats {
-  const categories: Record<string, number> = {}
-  const platforms: Record<string, number> = {}
-  const languages: Record<string, number> = { ru: 0, en: 0, other: 0 }
-  let files = 0
-  let licensed = 0
-  let icons = 0
-  for (const app of index.apps) {
-    categories[app.category] = (categories[app.category] ?? 0) + 1
-    for (const platform of app.platforms) platforms[platform] = (platforms[platform] ?? 0) + 1
-    const lang = app.lang ?? 'en'
-    languages[lang] = (languages[lang] ?? 0) + 1
-    files += app.files ?? 0
-    if (app.license) licensed++
-    if (app.icon) icons++
-  }
-  return {
-    generatedAt: index.generatedAt,
-    apps: index.apps.length,
-    files,
-    repos: index.apps.length,
-    pending: 0,
-    enriched: 0,
-    failed: 0,
-    enrichLimit: 1500,
-    level: 1,
-    levels: 5,
-    levelSpec: { baseStars: 5, extraScale: 1, extraMin: 0 },
-    nextLevel: null,
-    changed: false,
-    licensed,
-    icons,
-    added24h: 0,
-    added7d: 0,
-    languages,
-    categories,
-    platforms,
-    newApps: index.apps.slice(0, 20).map((app) => ({
-      slug: app.slug,
-      repo: app.repo,
-      name: app.name,
-      stars: app.stars,
-      lang: app.lang ?? 'en',
-      platforms: app.platforms,
-    })),
-    history: [],
-  }
-}
-
 function num(value: number): string {
   return new Intl.NumberFormat('ru-RU').format(value ?? 0)
 }
@@ -138,64 +74,110 @@ function formatMinutes(minutes: number): string {
   return `${(hours / 24).toFixed(1)} дн`
 }
 
+const ADMIN_LOGIN = 'r3g1st'
+
 export function Admin() {
   const { t } = useI18n()
+  const { ready, configured, user, session, login, logout } = useAuth()
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [worker, setWorker] = useState<WorkerStats | null>(null)
-  const [workerError, setWorkerError] = useState(false)
   const [error, setError] = useState(false)
+  const [denied, setDenied] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [fallback, setFallback] = useState(false)
   const [now, setNow] = useState(Date.now())
 
+  const isAdmin = Boolean(user && user.login.toLowerCase() === ADMIN_LOGIN)
+
   const load = useCallback(async () => {
+    if (!session || !isAdmin || !API) return
     try {
-      const response = await fetch(assetUrl(`data/stats.json?t=${Date.now()}`), {
+      const response = await fetch(`${API}/admin/stats`, {
+        headers: { authorization: `Bearer ${session}`, accept: 'application/json' },
         cache: 'no-store',
       })
+      if (response.status === 401 || response.status === 403) {
+        setDenied(true)
+        setError(false)
+        return
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const data = (await response.json()) as AdminStats
-      setStats(data)
-      setFallback(false)
+      const data = (await response.json()) as { stats: AdminStats | null; worker: WorkerStats }
+      setStats(data.stats)
+      setWorker(data.worker)
+      setDenied(false)
       setError(false)
     } catch {
-      try {
-        const indexResponse = await fetch(assetUrl(`data/index.json?t=${Date.now()}`), {
-          cache: 'no-store',
-        })
-        if (!indexResponse.ok) throw new Error('index')
-        setStats(statsFromIndex((await indexResponse.json()) as SlimIndex))
-        setFallback(true)
-        setError(false)
-      } catch {
-        setError(true)
-      }
+      setError(true)
     } finally {
       setLoading(false)
     }
-
-    if (API) {
-      try {
-        const response = await fetch(`${API}/public/stats`, { cache: 'no-store' })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        setWorker((await response.json()) as WorkerStats)
-        setWorkerError(false)
-      } catch {
-        setWorkerError(true)
-      }
-    }
-  }, [])
+  }, [session, isAdmin])
 
   useEffect(() => {
+    document.title = 'Админка — R3 Index'
+    if (!ready) return
+    if (!user || !session || !isAdmin) {
+      setLoading(false)
+      return
+    }
     void load()
     const poll = window.setInterval(() => void load(), 30_000)
     const clock = window.setInterval(() => setNow(Date.now()), 30_000)
-    document.title = 'Админка — R3 Index'
     return () => {
       window.clearInterval(poll)
       window.clearInterval(clock)
     }
-  }, [load])
+  }, [ready, user, session, isAdmin, load])
+
+  if (!ready) {
+    return (
+      <main className="wrap admin">
+        <div className="loading">{t('loading')}</div>
+      </main>
+    )
+  }
+
+  if (!configured) {
+    return (
+      <main className="wrap admin">
+        <h1 className="profile-title">Админка</h1>
+        <p className="profile-empty">OAuth не настроен — вход недоступен.</p>
+      </main>
+    )
+  }
+
+  if (!user || !session) {
+    return (
+      <main className="wrap admin">
+        <h1 className="profile-title">Админка R3 Index</h1>
+        <p className="profile-empty">
+          Раздел только для владельца. Войди через GitHub под аккаунтом R3G1ST.
+        </p>
+        <button className="btn-primary" type="button" onClick={login}>
+          Войти через GitHub
+        </button>
+      </main>
+    )
+  }
+
+  if (!isAdmin) {
+    return (
+      <main className="wrap admin">
+        <h1 className="profile-title">Доступ запрещён</h1>
+        <p className="profile-empty">
+          Админка доступна только аккаунту R3G1ST. Ты вошёл как {user.login}.
+        </p>
+        <div className="detail-actions" style={{ paddingLeft: 0 }}>
+          <button className="btn-secondary" type="button" onClick={() => void logout()}>
+            Выйти
+          </button>
+          <Link className="btn-secondary" to="/">
+            На главную
+          </Link>
+        </div>
+      </main>
+    )
+  }
 
   if (loading) {
     return (
@@ -205,7 +187,19 @@ export function Admin() {
     )
   }
 
-  if (error || !stats) {
+  if (denied) {
+    return (
+      <main className="wrap admin">
+        <h1 className="profile-title">Доступ запрещён</h1>
+        <p className="profile-empty">Worker отклонил сессию. Войди заново под аккаунтом R3G1ST.</p>
+        <button className="btn-secondary" type="button" onClick={() => void logout()}>
+          Выйти
+        </button>
+      </main>
+    )
+  }
+
+  if (error) {
     return (
       <main className="wrap admin">
         <h1 className="profile-title">Админка</h1>
@@ -213,6 +207,17 @@ export function Admin() {
         <button className="btn-secondary" type="button" onClick={() => void load()}>
           Повторить
         </button>
+      </main>
+    )
+  }
+
+  if (!stats) {
+    return (
+      <main className="wrap admin">
+        <h1 className="profile-title">Админка R3 Index</h1>
+        <p className="profile-empty">
+          Статистика ещё не загружена. Она появится после ближайшего запуска синхронизации.
+        </p>
       </main>
     )
   }
@@ -250,13 +255,6 @@ export function Admin() {
           </button>
         </div>
       </div>
-
-      {fallback && (
-        <div className="admin-fallback">
-          stats.json ещё не сгенерирован (первый синк после обновления ещё не прошёл) — показаны базовые
-          цифры из индекса. Очередь, уровни и история появятся после ближайшей сборки.
-        </div>
-      )}
 
       <section className="admin-kpis">
         <div className="admin-kpi">
@@ -364,15 +362,10 @@ export function Admin() {
         <section className="admin-panel">
           <div className="admin-panel-head">
             <h2>Worker</h2>
-            {API ? (
-              <span className={`admin-dot ${workerError || !worker?.ok ? 'bad' : ''}`} />
-            ) : (
-              <span className="tag">не настроен</span>
-            )}
+            <span className={`admin-dot ${worker?.ok ? '' : 'bad'}`} />
           </div>
-          {!API && <p className="admin-sub">Переменная SEARCH_API не задана.</p>}
-          {API && workerError && <p className="profile-empty">Worker не отвечает.</p>}
-          {worker && !workerError && (
+          {!worker && <p className="profile-empty">Нет данных Worker.</p>}
+          {worker && (
             <div className="admin-worker">
               <div>
                 <span>Статус</span>

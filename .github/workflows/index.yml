@@ -136,6 +136,16 @@ jobs:
           path: .cache/nodes.jsonl
           key: ${{ steps.bucket.outputs.block }}
 
+      - name: Upload admin stats
+        if: ${{ inputs.skip_sync != true && hashFiles('public/data/stats.json') != '' }}
+        env:
+          STATS_TOKEN: ${{ secrets.STATS_TOKEN }}
+        run: |
+          curl -fsS -X POST "https://r3-index-api.r-links.workers.dev/admin/stats" \
+            -H "Authorization: Bearer $STATS_TOKEN" \
+            -H "content-type: application/json" \
+            --data-binary @public/data/stats.json
+
       - name: Decide
         id: check
         env:
