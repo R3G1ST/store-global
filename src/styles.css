@@ -2148,13 +2148,13 @@ html[data-theme='light'] .prose a {
 }
 
 .translate-by {
-  margin: -12px 0 18px;
+  margin: 0 0 16px;
   color: var(--muted-2);
   font-size: 11.5px;
 }
 
 .translate-error {
-  margin: -12px 0 18px;
+  margin: 0 0 16px;
   color: #ff7a7a;
   font-size: 12px;
 }
