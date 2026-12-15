@@ -230,6 +230,28 @@ export function AppDetail({ apps }: Props) {
               github.com/{app.repo}
             </a>
             <p>{shownTagline}</p>
+            {(needsTranslation || translateError) && (
+              <div className="translate-row">
+                {needsTranslation && (
+                  <button className="translate-btn" type="button" onClick={handleTranslate} disabled={translating}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path d="M4 5h10M9 3v2M6 5c.6 3.4 2.6 6.2 5.5 8M11 5c-.7 3.8-2.9 7-6.5 9M14 20l4-9 4 9M15.6 17h4.8" />
+                    </svg>
+                    {translating
+                      ? t('translate.loading')
+                      : translated && !showOriginal
+                        ? t('translate.original')
+                        : t('translate.button')}
+                  </button>
+                )}
+                {translated && !showOriginal && (
+                  <span className="translate-by-inline">{t('translate.by')}</span>
+                )}
+                {translateError && (
+                  <span className="translate-error-inline">{t('translate.error')}</span>
+                )}
+              </div>
+            )}
             <div className="detail-inline">
               <span className="ver" title={`v${app.version}`}>v{app.version}</span>
               {app.prerelease && <span className="tag tag-beta">{t('badge.beta')}</span>}
@@ -295,21 +317,7 @@ export function AppDetail({ apps }: Props) {
           <a className="btn-secondary" href={reportUrl} target="_blank" rel="noopener noreferrer">
             {t('app.report')}
           </a>
-          {needsTranslation && (
-            <button className="btn-secondary" type="button" onClick={handleTranslate} disabled={translating}>
-              {translating
-                ? t('translate.loading')
-                : translated && !showOriginal
-                  ? t('translate.original')
-                  : t('translate.button')}
-            </button>
-          )}
         </div>
-
-        {translated && !showOriginal && (
-          <p className="translate-by">{t('translate.by')}</p>
-        )}
-        {translateError && <p className="translate-error">{t('translate.error')}</p>}
 
         <p className="detail-disclaimer">{t('detail.disclaimer')}</p>
 

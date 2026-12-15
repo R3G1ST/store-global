@@ -141,6 +141,24 @@ export function LiveRepo({ apps }: Props) {
             github.com/{repo.full_name}
           </a>
           <p>{translatedDesc && !showOriginal ? translatedDesc : repo.description || fullName}</p>
+          {translateConfigured && repo.description && (
+            <div className="translate-row">
+              <button className="translate-btn" type="button" onClick={handleTranslate} disabled={translating}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M4 5h10M9 3v2M6 5c.6 3.4 2.6 6.2 5.5 8M11 5c-.7 3.8-2.9 7-6.5 9M14 20l4-9 4 9M15.6 17h4.8" />
+                </svg>
+                {translating
+                  ? t('translate.loading')
+                  : translatedDesc && !showOriginal
+                    ? t('translate.original')
+                    : t('translate.button')}
+              </button>
+              {translatedDesc && !showOriginal && (
+                <span className="translate-by-inline">{t('translate.by')}</span>
+              )}
+              {translateError && <span className="translate-error-inline">{t('translate.error')}</span>}
+            </div>
+          )}
           <div className="detail-inline">
             <span className="tag tag-live">{t('repo.live')}</span>
             <span className="when" title={t('app.stars')}>★ {formatCount(repo.stars)}</span>
@@ -163,15 +181,6 @@ export function LiveRepo({ apps }: Props) {
         >
           {t('repo.releases')} ↗
         </a>
-        {translateConfigured && repo.description && (
-          <button className="btn-secondary" type="button" onClick={handleTranslate} disabled={translating}>
-            {translating
-              ? t('translate.loading')
-              : translatedDesc && !showOriginal
-                ? t('translate.original')
-                : t('translate.button')}
-          </button>
-        )}
         {known ? (
           <Link className="btn-primary" to={`/app/${known.slug}`}>
             {t('repo.inIndex')}
@@ -182,9 +191,6 @@ export function LiveRepo({ apps }: Props) {
           </button>
         )}
       </div>
-
-      {translatedDesc && !showOriginal && <p className="translate-by">{t('translate.by')}</p>}
-      {translateError && <p className="translate-error">{t('translate.error')}</p>}
 
       <p className="detail-disclaimer">
         {known ? t('repo.knownNote') : t('repo.note')}
