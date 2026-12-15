@@ -106,7 +106,7 @@ jobs:
         run: node scripts/sync.mjs
         env:
           CATALOG_TOKEN: ${{ secrets.CATALOG_TOKEN || secrets.GITHUB_TOKEN }}
-          DELTA: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          DELTA: ${{ github.event_name == 'push' && '0' || '1' }}
 
       - name: Save discovery state
         if: always() && inputs.skip_sync != true && steps.discovery-cache.outputs.cache-hit != 'true'
