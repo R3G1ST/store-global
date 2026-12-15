@@ -31,6 +31,7 @@ export interface AppSlim {
   name: string
   tagline: string
   category: string
+  lang: string
   icon: string | null
   topics: string[]
   license: string | null

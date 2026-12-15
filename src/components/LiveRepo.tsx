@@ -5,6 +5,7 @@ import type { GhRepoDetail } from '../lib/github'
 import { getRepoDetail, issueUrl, suggestRepo } from '../lib/github'
 import { formatCount, formatDate, formatSize } from '../lib/format'
 import { useI18n } from '../lib/i18n'
+import { translateConfigured, translateText } from '../lib/translate'
 
 interface Props {
   apps: AppSlim[]
@@ -18,6 +19,10 @@ export function LiveRepo({ apps }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [translatedDesc, setTranslatedDesc] = useState<string | null>(null)
+  const [showOriginal, setShowOriginal] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const [translateError, setTranslateError] = useState(false)
 
   const fullName = `${owner}/${name}`
   const slug = `${owner}--${name}`.toLowerCase()
@@ -48,7 +53,7 @@ export function LiveRepo({ apps }: Props) {
       cancelled = true
       controller.abort()
     }
-  }, [owner, name])
+  }, [owner, name, lang])
 
   useEffect(() => {
     document.title = `${name} — ${fullName}`
@@ -56,6 +61,25 @@ export function LiveRepo({ apps }: Props) {
       document.title = 'R3 Index'
     }
   }, [name, fullName])
+
+  async function handleTranslate() {
+    const text = detail?.repo.description
+    if (!text) return
+    if (translatedDesc) {
+      setShowOriginal((value) => !value)
+      return
+    }
+    setTranslating(true)
+    setTranslateError(false)
+    try {
+      setTranslatedDesc(await translateText(text, lang === 'ru' ? 'ru' : 'en'))
+      setShowOriginal(false)
+    } catch {
+      setTranslateError(true)
+    } finally {
+      setTranslating(false)
+    }
+  }
 
   async function add() {
     if (busy) return
@@ -116,7 +140,7 @@ export function LiveRepo({ apps }: Props) {
           <a className="repo-name" href={repo.html_url} target="_blank" rel="noopener noreferrer">
             github.com/{repo.full_name}
           </a>
-          <p>{repo.description || fullName}</p>
+          <p>{translatedDesc && !showOriginal ? translatedDesc : repo.description || fullName}</p>
           <div className="detail-inline">
             <span className="tag tag-live">{t('repo.live')}</span>
             <span className="when" title={t('app.stars')}>★ {formatCount(repo.stars)}</span>
@@ -139,6 +163,15 @@ export function LiveRepo({ apps }: Props) {
         >
           {t('repo.releases')} ↗
         </a>
+        {translateConfigured && repo.description && (
+          <button className="btn-secondary" type="button" onClick={handleTranslate} disabled={translating}>
+            {translating
+              ? t('translate.loading')
+              : translatedDesc && !showOriginal
+                ? t('translate.original')
+                : t('translate.button')}
+          </button>
+        )}
         {known ? (
           <Link className="btn-primary" to={`/app/${known.slug}`}>
             {t('repo.inIndex')}
@@ -149,6 +182,9 @@ export function LiveRepo({ apps }: Props) {
           </button>
         )}
       </div>
+
+      {translatedDesc && !showOriginal && <p className="translate-by">{t('translate.by')}</p>}
+      {translateError && <p className="translate-error">{t('translate.error')}</p>}
 
       <p className="detail-disclaimer">
         {known ? t('repo.knownNote') : t('repo.note')}

@@ -7,6 +7,7 @@ import { formatCount, formatDate, formatSize, timeAgo } from '../lib/format'
 import { categoryLabel, useI18n } from '../lib/i18n'
 import { useFavorites } from '../lib/favorites'
 import { useAppDetail } from '../lib/useAppDetail'
+import { translateConfigured, translateText } from '../lib/translate'
 import { AppIcon } from './AppCard'
 import { SITE_NAME, SITE_REPO } from '../config'
 
@@ -43,6 +44,10 @@ export function AppDetail({ apps }: Props) {
   const [notesHtml, setNotesHtml] = useState('')
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [toast, setToast] = useState('')
+  const [translated, setTranslated] = useState<{ tagline: string; description: string } | null>(null)
+  const [showOriginal, setShowOriginal] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const [translateError, setTranslateError] = useState(false)
   const toastTimer = useRef<number | null>(null)
   const { isFavorite, toggle } = useFavorites()
 
@@ -60,7 +65,10 @@ export function AppDetail({ apps }: Props) {
 
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [slug])
+    setTranslated(null)
+    setShowOriginal(false)
+    setTranslateError(false)
+  }, [slug, lang])
 
   useEffect(() => {
     const name = app?.name ?? slim?.name
@@ -140,6 +148,37 @@ export function AppDetail({ apps }: Props) {
     `Report: ${app.repo}`,
   )}&body=${encodeURIComponent(`Repository: ${app.repoUrl}\nReason: `)}`
 
+  const needsTranslation = translateConfigured && app.lang !== lang
+  const hasDescription = Boolean(app.description && app.description !== app.tagline)
+  const sourceTagline = app.tagline
+  const sourceDescription = app.description
+  const shownTagline = translated && !showOriginal ? translated.tagline : app.tagline
+  const shownDescription =
+    translated && !showOriginal ? translated.description : hasDescription ? app.description : ''
+
+  async function handleTranslate() {
+    if (translated) {
+      setShowOriginal((value) => !value)
+      return
+    }
+    setTranslating(true)
+    setTranslateError(false)
+    try {
+      const [tagline, description] = await Promise.all([
+        translateText(sourceTagline, lang === 'ru' ? 'ru' : 'en'),
+        hasDescription
+          ? translateText(sourceDescription, lang === 'ru' ? 'ru' : 'en')
+          : Promise.resolve(''),
+      ])
+      setTranslated({ tagline, description })
+      setShowOriginal(false)
+    } catch {
+      setTranslateError(true)
+    } finally {
+      setTranslating(false)
+    }
+  }
+
   async function share() {
     if (navigator.share) {
       try {
@@ -180,7 +219,7 @@ export function AppDetail({ apps }: Props) {
             <a className="repo-name" href={app.repoUrl} target="_blank" rel="noopener noreferrer">
               github.com/{app.repo}
             </a>
-            <p>{app.tagline}</p>
+            <p>{shownTagline}</p>
             <div className="detail-inline">
               <span className="ver" title={`v${app.version}`}>v{app.version}</span>
               {app.prerelease && <span className="tag tag-beta">{t('badge.beta')}</span>}
@@ -246,7 +285,21 @@ export function AppDetail({ apps }: Props) {
           <a className="btn-secondary" href={reportUrl} target="_blank" rel="noopener noreferrer">
             {t('app.report')}
           </a>
+          {needsTranslation && (
+            <button className="btn-secondary" type="button" onClick={handleTranslate} disabled={translating}>
+              {translating
+                ? t('translate.loading')
+                : translated && !showOriginal
+                  ? t('translate.original')
+                  : t('translate.button')}
+            </button>
+          )}
         </div>
+
+        {translated && !showOriginal && (
+          <p className="translate-by">{t('translate.by')}</p>
+        )}
+        {translateError && <p className="translate-error">{t('translate.error')}</p>}
 
         <p className="detail-disclaimer">{t('detail.disclaimer')}</p>
 
@@ -282,8 +335,8 @@ export function AppDetail({ apps }: Props) {
           </span>
         </div>
 
-        {app.description && app.description !== app.tagline && (
-          <p className="detail-desc">{app.description}</p>
+        {shownDescription && shownDescription !== shownTagline && (
+          <p className="detail-desc">{shownDescription}</p>
         )}
 
         {app.topics.length > 0 && (

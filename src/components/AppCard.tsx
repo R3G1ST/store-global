@@ -43,6 +43,7 @@ export function AppCard({ app }: { app: AppSlim }) {
           <div className="card-name">{app.name}</div>
           <div className="card-cat">
             {categoryLabel(app.category, t)}
+            {app.lang === 'other' && <span className="tag tag-lang">{t('badge.foreign')}</span>}
             {app.prerelease && <span className="tag tag-beta">{t('badge.beta')}</span>}
           </div>
         </div>

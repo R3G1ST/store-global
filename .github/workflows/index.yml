@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # Раз в сутки, ночью
-    - cron: '17 3 * * *'
+    # Каждые 15 минут: дешёвый инкрементальный обход
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       skip_sync:
@@ -25,7 +25,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +36,8 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Restore catalog cache
+      # Кэш старого формата: нужен для миграции и для skip_sync-сборок.
+      - name: Restore legacy cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -44,37 +47,99 @@ jobs:
           restore-keys: |
             index-data-
 
+      - name: Compute cache buckets
+        id: bucket
+        run: |
+          echo "hour=discovery-$(date -u +%Y-%m-%d-%H)" >> "$GITHUB_OUTPUT"
+          echo "block=nodes-$(date -u +%Y-%m-%d)-$(printf '%02d' $((10#$(date -u +%H)/4)))" >> "$GITHUB_OUTPUT"
+          echo "catalog=catalog-$(date -u +%Y-%m-%d)-$(printf '%02d' $((10#$(date -u +%H)/4)))" >> "$GITHUB_OUTPUT"
+
+      - name: Restore discovery state
+        id: discovery-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/discovered.json
+          key: ${{ steps.bucket.outputs.hour }}
+          restore-keys: |
+            discovery-
+
+      - name: Restore nodes state
+        id: nodes-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/nodes.jsonl
+          key: ${{ steps.bucket.outputs.block }}
+          restore-keys: |
+            nodes-
+
+      - name: Restore catalog cache
+        id: catalog-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: public/data
+          key: ${{ steps.bucket.outputs.catalog }}
+          restore-keys: |
+            catalog-
+
       - run: npm ci
 
       - name: Sync catalog from GitHub releases
+        id: sync
         if: ${{ inputs.skip_sync != true }}
         run: node scripts/sync.mjs
         env:
-          # Личный токен даёт 5000 запросов/час и 30 search/мин.
-          # Без него используется штатный GITHUB_TOKEN (1000/час) — обычно хватает.
           CATALOG_TOKEN: ${{ secrets.CATALOG_TOKEN || secrets.GITHUB_TOKEN }}
+          DELTA: ${{ github.event_name == 'schedule' && '1' || '0' }}
+
+      - name: Save discovery state
+        if: always() && inputs.skip_sync != true && steps.discovery-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/discovered.json
+          key: ${{ steps.bucket.outputs.hour }}
+
+      - name: Save nodes state
+        if: always() && inputs.skip_sync != true && steps.nodes-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/nodes.jsonl
+          key: ${{ steps.bucket.outputs.block }}
+
+      - name: Decide
+        id: check
+        env:
+          SYNC_CHANGED: ${{ steps.sync.outputs.changed }}
+          SKIP: ${{ inputs.skip_sync }}
+        run: |
+          if [ "$SKIP" = "true" ] || [ "$SYNC_CHANGED" != "false" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build site
+        if: steps.check.outputs.changed == 'true'
         run: npm run build
         env:
           VITE_SEARCH_API: ${{ vars.SEARCH_API }}
           VITE_AUTH_API: ${{ vars.AUTH_API }}
 
       - name: Save catalog cache
-        if: always()
+        if: always() && steps.check.outputs.changed == 'true' && steps.catalog-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            public/data
-            .cache
-          key: index-data-${{ github.run_id }}
+          path: public/data
+          key: ${{ steps.bucket.outputs.catalog }}
 
-      - uses: actions/upload-pages-artifact@v5
+      - name: Upload Pages artifact
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   deploy:
     needs: build
+    if: needs.build.outputs.changed == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

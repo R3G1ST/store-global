@@ -13,6 +13,7 @@
 import { mkdir, writeFile, readFile, readdir, rm, appendFile, access } from 'node:fs/promises'
 import { execSync } from 'node:child_process'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import sharp from 'sharp'
 
 const ROOT = process.cwd()
@@ -50,6 +51,8 @@ const TOPIC_SPECS = [
   })),
 ].filter((item, index, list) => item.topic && list.findIndex((x) => x.topic === item.topic) === index)
 const LANGUAGE_RATIO = Number(process.env.LANGUAGE_RATIO ?? CONFIG.minLatinCyrillicRatio ?? 0.7)
+const HIDE_FOREIGN = CONFIG.hideForeign === true
+const DELTA = process.env.DELTA === '1'
 
 const PLATFORM_ORDER = ['macos', 'windows', 'linux', 'androidtv', 'android', 'ios']
 const PLATFORM_LABEL = {
@@ -315,7 +318,9 @@ async function fullDiscover() {
 }
 
 async function incrementalDiscover(cached) {
-  const since = new Date(Date.parse(cached.at) - 86_400_000).toISOString().slice(0, 10)
+  const since = new Date(Date.parse(cached.at) - 20 * 60_000)
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z')
   const map = new Map(cached.repos.map((repo) => [repo.full_name, repo]))
   let added = 0
   let updated = 0
@@ -368,7 +373,7 @@ async function discover() {
   const now = Date.now()
   if (cached && cached.key === key && !process.env.FULL_SYNC) {
     const age = now - Date.parse(cached.at)
-    if (age >= 0 && age < DISCOVERY_TTL) {
+    if (!DELTA && age >= 0 && age < DISCOVERY_TTL) {
       console.log(
         `  кэш поиска: ${cached.repos.length} репозиториев, ${Math.round(age / 60_000)} мин назад`,
       )
@@ -548,9 +553,14 @@ function languageRatio(text) {
   return allowed.length / letters.length
 }
 
-function isSupportedLanguage(name, description) {
-  if (languageRatio(name) < 0.5) return false
-  return languageRatio(description || name) >= LANGUAGE_RATIO
+function detectLanguage(name, description) {
+  const text = `${name ?? ''} ${description ?? ''}`
+  const letters = text.match(/\p{L}/gu) ?? []
+  if (letters.length === 0) return 'en'
+  const cyrillic = (text.match(/[\u0400-\u04FF]/g) ?? []).length
+  if (cyrillic / letters.length >= 0.5) return 'ru'
+  if (languageRatio(text) >= LANGUAGE_RATIO) return 'en'
+  return 'other'
 }
 
 // ------------------------------------------------------------- entry builder
@@ -858,6 +868,7 @@ function slim(entry) {
     name: entry.name,
     tagline: entry.tagline,
     category: entry.category,
+    lang: entry.lang ?? 'en',
     icon: entry.icon,
     topics: entry.topics.slice(0, 6),
     license: entry.license,
@@ -1018,7 +1029,7 @@ function dedupeEntries(entries) {
   return [...map.values()]
 }
 
-async function writeOutput(entries, generatedAt) {
+async function writeOutput(entries, generatedAt, hash) {
   await rm(DETAIL_DIR, { recursive: true, force: true })
   await rm(APP_DIR, { recursive: true, force: true })
   await mkdir(DETAIL_DIR, { recursive: true })
@@ -1031,6 +1042,7 @@ async function writeOutput(entries, generatedAt) {
     generatedAt,
     owner: CONFIG.owner,
     total: capped.length,
+    hash,
     apps: capped.map(slim),
   }
 
@@ -1049,6 +1061,19 @@ async function writeOutput(entries, generatedAt) {
   await writeFile(path.join(OUT_DIR, 'feed.xml'), rss(capped))
 
   return capped.length
+}
+
+function hashEntries(list) {
+  const sorted = [...list]
+    .sort((a, b) => a.slug.localeCompare(b.slug))
+    .map(({ pushedAt, ...rest }) => rest)
+  return crypto.createHash('sha256').update(JSON.stringify(sorted)).digest('hex')
+}
+
+async function setOutput(key, value) {
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, `${key}=${value}\n`)
+  }
 }
 
 // --------------------------------------------------------------------- main
@@ -1111,7 +1136,8 @@ async function main() {
       entry = await buildCuratedEntry(cached.node, repo)
     }
     if (!entry || seen.has(entry.slug)) continue
-    if (!isSupportedLanguage(entry.name, entry.description)) {
+    entry.lang = detectLanguage(entry.name, entry.description)
+    if (HIDE_FOREIGN && entry.lang === 'other') {
       stats.languageFiltered++
       continue
     }
@@ -1121,9 +1147,28 @@ async function main() {
 
   const uniqueEntries = dedupeEntries(entries)
   const iconStats = await applyIcons(uniqueEntries)
+
+  let oldHash = null
+  try {
+    const oldIndex = JSON.parse(await readFile(path.join(OUT_DIR, 'index.json'), 'utf8'))
+    oldHash = oldIndex.hash ?? null
+  } catch {
+    /* каталога ещё нет */
+  }
+
+  const newHash = hashEntries(uniqueEntries)
+  const changed = newHash !== oldHash
   const generatedAt = new Date().toISOString()
-  const total = await writeOutput(uniqueEntries, generatedAt)
-  await cleanupIcons(uniqueEntries)
+  let total = uniqueEntries.length
+
+  if (changed) {
+    total = await writeOutput(uniqueEntries, generatedAt, newHash)
+    await cleanupIcons(uniqueEntries)
+  } else {
+    console.log('Изменений в каталоге нет — сборка не требуется')
+  }
+
+  await setOutput('changed', changed ? 'true' : 'false')
 
   // Компактим кэш: оставляем только репозитории текущей выдачи.
   const compact = list

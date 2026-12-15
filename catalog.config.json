@@ -79,5 +79,6 @@
       "topic": "gtk",
       "stars": 50
     }
-  ]
+  ],
+  "hideForeign": false
 }
