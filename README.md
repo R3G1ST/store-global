@@ -114,8 +114,10 @@ STARS_MIN=1000 TOPICS=macos-app node scripts/sync.mjs
 
 В поиске показываются две группы: «В индексе» и «На GitHub». Второе — запрос
 к GitHub Search API прямо из браузера (10 запросов/мин на IP). Чтобы снять это
-ограничение и включить авто-добавление, разверни Cloudflare Worker из `worker/`
-и задай переменную репозитория `SEARCH_API` — см. `worker/README.md`.
+ограничение и включить авто-добавление, используется Cloudflare Worker из
+отдельного репозитория [R3G1ST/r3-index-api](https://github.com/R3G1ST/r3-index-api)
+(там же OAuth, D1 и инструкция по деплою). В настройках этого репозитория заданы
+переменные `SEARCH_API` и `AUTH_API`.
 
 Заявки на добавление обрабатывает `.github/workflows/add-repo.yml`: он
 проверяет репозиторий, пишет его в `curated.json` и запускает пересборку.
@@ -157,12 +159,16 @@ Callback URL: `https://<worker>/auth/callback`. Переменные репоз�
 - Пожаловаться на приложение можно через Issue в этом репозитории.
 - На странице нет оплаты, рекламы и донатов — это требование ToS GitHub Pages.
 
+## Backend
+
+Worker, OAuth и очередь репозиториев живут в отдельном репозитории:
+https://github.com/R3G1ST/r3-index-api
+
 ## Структура
 
 ```
 scripts/sync.mjs         поиск, обогащение, каталог, RSS
 scripts/add-repo.mjs     добавление репозитория в curated.json
-worker/                  Cloudflare Worker: поиск, очередь, авто-инжест
 scripts/postbuild.mjs    статические страницы, OG, sitemap, PWA-иконки
 scripts/smoke.mjs        проверка задеплоенного сайта
 scripts/check-links.mjs  еженедельная выборочная проверка ссылок на файлы
