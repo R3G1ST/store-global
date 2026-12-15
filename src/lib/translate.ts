@@ -79,3 +79,29 @@ export async function translateText(text: string, target: 'ru' | 'en'): Promise<
 
   throw new Error('translate-failed')
 }
+
+/** Длинные тексты (release notes) режем на куски и переводим параллельно. */
+export async function translateLongText(text: string, target: 'ru' | 'en'): Promise<string> {
+  const value = String(text ?? '')
+  if (!value.trim()) return ''
+
+  const chunks: string[] = []
+  let current = ''
+
+  for (const paragraph of value.split(/\n{2,}/)) {
+    const pieces = paragraph.length > 1300 ? paragraph.match(/[\s\S]{1,1300}(?=\s|$)/g) ?? [paragraph] : [paragraph]
+    for (const piece of pieces) {
+      if (current && `${current}\n\n${piece}`.length > 1600) {
+        chunks.push(current)
+        current = piece
+      } else {
+        current = current ? `${current}\n\n${piece}` : piece
+      }
+    }
+  }
+  if (current) chunks.push(current)
+  if (chunks.length === 0) return ''
+
+  const translated = await Promise.all(chunks.map((chunk) => translateText(chunk, target)))
+  return translated.join('\n\n')
+}

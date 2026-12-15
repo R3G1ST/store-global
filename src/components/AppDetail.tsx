@@ -7,7 +7,7 @@ import { formatCount, formatDate, formatSize, timeAgo } from '../lib/format'
 import { categoryLabel, useI18n } from '../lib/i18n'
 import { useFavorites } from '../lib/favorites'
 import { useAppDetail } from '../lib/useAppDetail'
-import { translateConfigured, translateText } from '../lib/translate'
+import { translateConfigured, translateLongText, translateText } from '../lib/translate'
 import { AppIcon } from './AppCard'
 import { SITE_NAME, SITE_REPO } from '../config'
 
@@ -44,7 +44,11 @@ export function AppDetail({ apps }: Props) {
   const [notesHtml, setNotesHtml] = useState('')
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [toast, setToast] = useState('')
-  const [translated, setTranslated] = useState<{ tagline: string; description: string } | null>(null)
+  const [translated, setTranslated] = useState<{
+    tagline: string
+    description: string
+    notes: string
+  } | null>(null)
   const [showOriginal, setShowOriginal] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translateError, setTranslateError] = useState(false)
@@ -80,13 +84,18 @@ export function AppDetail({ apps }: Props) {
 
   useEffect(() => {
     let cancelled = false
-    if (!app?.notes) {
+    const source = app?.notes
+      ? translated && !showOriginal
+        ? translated.notes
+        : app.notes
+      : ''
+    if (!source) {
       setNotesHtml('')
       return
     }
     import('../lib/markdown')
       .then((module) => {
-        if (!cancelled) setNotesHtml(module.renderMarkdown(app.notes))
+        if (!cancelled) setNotesHtml(module.renderMarkdown(source))
       })
       .catch(() => {
         if (!cancelled) setNotesHtml('')
@@ -94,7 +103,7 @@ export function AppDetail({ apps }: Props) {
     return () => {
       cancelled = true
     }
-  }, [app?.notes])
+  }, [app?.notes, translated, showOriginal])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -133,7 +142,7 @@ export function AppDetail({ apps }: Props) {
     active === 'macos' && !files.some((file) => file.ext === 'dmg' || file.ext === 'pkg')
   const installTitle = t(`install.${installKey}.title`)
   const installBody = macArchiveOnly ? t('install.macos.zip') : t(`install.${installKey}.body`)
-  const longNotes = app.notes.length > 1200
+  const longNotes = (translated && !showOriginal ? translated.notes : app.notes).length > 1200
   const favorite = isFavorite(app.slug)
   const isNew = Date.now() - new Date(app.publishedAt).getTime() < 14 * DAY
   const canonical = `${window.location.origin}${import.meta.env.BASE_URL}app/${app.slug}/`
@@ -152,6 +161,7 @@ export function AppDetail({ apps }: Props) {
   const hasDescription = Boolean(app.description && app.description !== app.tagline)
   const sourceTagline = app.tagline
   const sourceDescription = app.description
+  const sourceNotes = app.notes
   const shownTagline = translated && !showOriginal ? translated.tagline : app.tagline
   const shownDescription =
     translated && !showOriginal ? translated.description : hasDescription ? app.description : ''
@@ -164,13 +174,13 @@ export function AppDetail({ apps }: Props) {
     setTranslating(true)
     setTranslateError(false)
     try {
-      const [tagline, description] = await Promise.all([
-        translateText(sourceTagline, lang === 'ru' ? 'ru' : 'en'),
-        hasDescription
-          ? translateText(sourceDescription, lang === 'ru' ? 'ru' : 'en')
-          : Promise.resolve(''),
+      const target = lang === 'ru' ? 'ru' : 'en'
+      const [tagline, description, notes] = await Promise.all([
+        translateText(sourceTagline, target),
+        hasDescription ? translateText(sourceDescription, target) : Promise.resolve(''),
+        sourceNotes ? translateLongText(sourceNotes, target) : Promise.resolve(''),
       ])
-      setTranslated({ tagline, description })
+      setTranslated({ tagline, description, notes })
       setShowOriginal(false)
     } catch {
       setTranslateError(true)
